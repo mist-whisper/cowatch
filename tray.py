@@ -45,12 +45,12 @@ TEXTS = {
 
 
 def ui_lang() -> str:
-    """Windows' display language, among the app's four."""
+    """Windows' display language, among the app's four; Chinese otherwise."""
     try:
         primary = ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF
     except (AttributeError, OSError):
-        return "en"
-    return {0x1F: "tr", 0x19: "ru", 0x04: "zh"}.get(primary, "en")
+        return "zh"
+    return {0x1F: "tr", 0x19: "ru", 0x04: "zh"}.get(primary, "zh")
 
 
 def prepare() -> Path:
