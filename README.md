@@ -1,48 +1,48 @@
 # Co-Watch
 
-**English** · [Türkçe](README.tr.md) · [![tests](https://github.com/erkinavcii/CoWatch/actions/workflows/tests.yml/badge.svg)](https://github.com/erkinavcii/CoWatch/actions/workflows/tests.yml)
+**简体中文** · [English](README.en.md) · [Türkçe](README.tr.md) · [![tests](https://github.com/erkinavcii/CoWatch/actions/workflows/tests.yml/badge.svg)](https://github.com/erkinavcii/CoWatch/actions/workflows/tests.yml)
 
-Watch the same film at the same time with friends far away, while everyone picks their own subtitle language. You can watch with Turkish + English subtitles while your friend sees Russian + English.
+和不在身边的朋友同一时间看同一部电影，字幕各选各的。你看中文 + 英文，朋友看俄文 + 英文，互不干扰。
 
-![Two viewers of the same film at the same moment: on the left Turkish and English subtitles with the chat beside the film, on the right Russian subtitles. Both see each other's pointer and the circle drawn with the pen.](docs/images/two-viewers.png)
+![两个人同一时刻看同一部电影：左边中文和英文字幕，旁边是聊天；右边俄文字幕。两边都能看到对方的指针和画笔圈出的圆圈。](docs/images/two-viewers.png)
 
-- **Your own subtitles:** each viewer picks a main and a second subtitle language; the film stays in sync for everyone.
-- **Original quality, your own computer:** the host's file or torrent is streamed as it is when the browsers can play it (through Funnel, heavy files are converted to fit its bandwidth); no upload, no account, no server to rent.
-- **One link for friends:** with Tailscale Funnel a friend needs only a browser.
-- **Together:** voice, camera, screen sharing, chat, and pointers and a pen over the picture that land on the same spot of the film on every screen.
-- **Stremio add-ons:** catalogs, sources and subtitles from add-ons you choose; only add-ons that host no content come built in.
+- **字幕各选各的：**每人选一种主字幕语言，还可以再加一种第二字幕语言；电影进度对所有人同步。
+- **原画质，片子在自己电脑上：**主持人的文件或种子，浏览器能播就原样推流，不重新编码（走 Funnel 时太重的文件会压到适合带宽的大小）。不用上传，不用注册账号，不用租服务器。
+- **发个链接就能看：**用 Tailscale Funnel（Tailscale 把本机服务公开到公网的功能），朋友那边只需要一个浏览器。
+- **一起看的氛围都在：**语音、摄像头、共享屏幕、聊天，画面上还有指针和画笔，落在每块屏幕的同一个位置。
+- **Stremio 插件：**目录、片源、字幕可以来自你自己选的插件（Stremio 是流媒体播放器，插件生态提供片目目录和来源）。内置的插件都不托管内容。
 
-Phase 1 (MVP): your own video file or a torrent → streamed in original quality (no re-encoding) → synced playback in everyone's browser + personal dual subtitles.
+第一阶段（MVP）：自己的视频文件或种子 → 原画质推流（不重新编码）→ 各自浏览器里同步播放，字幕各选各的双字幕。
 
-## How it works
+## 工作原理
 
 ```
-local file ────────────────────────────────────┐
-magnet ──> torrent helper (Node, webtorrent) ──┴──> ffmpeg (video copy, audio AAC stereo) ──> HLS
+本地文件 ────────────────────────────────────┐
+磁力链接 ──> torrent helper (Node, webtorrent) ──┴──> ffmpeg（视频直拷，音频 AAC 立体声）──> HLS
                                                                                                │
-           Room + sync server (FastAPI, WebSocket) <──── play/pause/seek ──── browsers (hls.js)
+           房间 + 同步服务器 (FastAPI, WebSocket) <──── play/pause/seek ──── 浏览器 (hls.js)
 ```
 
-- Everyone plays the same HLS stream in their own browser: no screen sharing, no quality loss.
-- The server is the single source of truth: `playing`, `position`, `updatedAt`. A client that drifts more than 1 s seeks; between 0.1 and 1 s it catches up by changing playback speed by 5%.
-- If a viewer's browser stops showing new frames while the film goes on (a black picture), that viewer alone seeks back to where the room is after 4 seconds; if it happens again within a minute, the stream is loaded afresh. A dark scene does not count: it is still 24 frames a second. Every few seconds each playing page also tells the server how bright its picture is; when one page is black while another is bright at the same film moment (a dark scene is dark for everyone), that page repairs itself the same way. A page whose film has not arrived yet (on a slow link the first part can take a minute) is not a black picture: it is left alone for a minute and a half instead of being started over. Player errors, black pictures (with the player's numbers: buffer, frames, stream) and every wait for a slow viewer (who, where, how long) go to `data/playback.log` on the host's computer, with the name and the film time.
-- If someone stalls (buffering), the room waits where they stopped, and everyone continues together once they have at least 3.5 s buffered. A viewer whose film has not started arriving at all (the first part of a new film or after a jump, on a slow link) counts as stalled after 3 s too, so the room does not run on while their screen is still black. Someone who stalls again within two minutes gathers more the next time (10 s, then 20 s), so a slow link makes a few longer stops instead of many short ones; two calm minutes step it back down. By default **nobody falls behind**: everyone waits until the stalling viewer catches up (only a dead connection drops out and lets the rest go on). If you prefer, Settings → When someone stalls (or `BUFFER_WAIT=skip` in `.env`) turns on the **60 s rule**: a viewer stuck for more than 20 s no longer holds the room, cannot pause it again for the next 60 s, and seeks back up when ready.
-- **Whose link keeps up:** each player measures how fast its film segments arrive and tells the others every 10 s. Hovering over a name at the top (or clicking it) shows e.g. "3.1 Mbps · film 4.7 Mbps"; the name is underlined in red when the link is below 1.2 times the film's bitrate. When the same viewer stalls three times in five minutes, the host (and trusted friends) get one notice saying how fast their link is and what the film needs, with "Lower the quality" (opens Settings → Picture quality) and, on Funnel, "Use Tailscale Serve"; not again for that viewer for ten minutes.
-- Subtitles are never burned into the video: each browser draws its chosen subtitles against the film's clock (`film time = video.currentTime + streamStart`). Offset (±ms), size and height are personal.
-- Subtitles are stored by the file's OpenSubtitles hash, so they are ready when the same film is opened again, whether from a torrent or a local file.
-- Jumping to a part that is not prepared yet restarts ffmpeg from that point; the torrent downloads that part first.
+- 所有人播的是同一条 HLS 流，各自在浏览器里播。不是共享屏幕，画质不打折。
+- 同步以服务器为准：`playing`、`position`、`updatedAt`。谁的进度漂移超过 1 秒，直接跳回；漂移在 0.1 到 1 秒之间，用 5% 变速慢慢追上。
+- 画面卡住不动（黑屏）超过 4 秒，那个页面自己跳回房间的进度；一分钟内再犯一次，整条流重新加载。暗场不算黑屏，暗场也有每秒 24 帧。播放中的页面还会每隔几秒上报画面亮度：同一时刻别人是亮的、只有你是黑的，判定为黑屏，同样自愈。片子还没加载出来的页面不算黑屏（慢链路上第一段可能要等一分钟），先等一分半，不急着重连。播放器错误、黑屏（附缓冲、帧数等播放器数据）、每次等慢观看者的记录（谁、在哪、等了多久），都写进主持人电脑的 `data/playback.log`，带名字和电影时间。
+- 有人缓冲卡住，房间停在他停下的地方，等他缓冲够 3.5 秒，大家一起继续。片子完全没开始加载的人（新片的第一段，或跳转之后链路又慢），3 秒后也按卡住处理，免得他屏幕还黑着、房间已经往前走了。两分钟内再卡，下次要多攒一点（10 秒，再下次 20 秒）：慢链路换来几次长停顿，好过很多次短停。安稳两分钟，档位降回去。默认**没人掉队**，所有人等卡住的人追上，只有连接彻底断掉的才退出、不再拖住其他人。也可以在设置 → 有人卡住时打开 **60 秒规则**（或 `.env` 里 `BUFFER_WAIT=skip`）：卡住超过 20 秒的人不再拖住房间，接下来 60 秒也不能暂停房间，缓冲好了自己跳回来。
+- **谁的链路跟得上，一眼能看出来：**每个播放器测自己片段到达的速度，每 10 秒报给其他人。鼠标悬停或点顶部的名字，能看到类似“3.1 Mbps · 电影 4.7 Mbps”；链路低于电影码率 1.2 倍，名字下加红线。同一人五分钟内卡三次，主持人和受信任的朋友会收到通知，写清他的链路多快、电影需要多少，附“降低画质”按钮（打开设置 → 画质），走 Funnel 时还有“改用 Tailscale Serve”。十分钟内不重复通知同一个人。
+- 字幕不烧进画面。每个浏览器按电影时钟画自己选的字幕（`film time = video.currentTime + streamStart`），偏移（±ms）、字号、高度都只影响自己。
+- 字幕按文件的 OpenSubtitles 哈希存（OpenSubtitles 是字幕库网站）。同一部电影再打开，字幕已经在，不管这次是本地文件还是种子。
+- 跳到还没准备好的位置，ffmpeg 从那一点重新开始；种子会先把那一段下下来。
 
-## Requirements
+## 系统要求
 
-| | Who | Note |
+| | 谁 | 说明 |
 |---|---|---|
-| Python 3.10+ | host | |
-| Node.js 22+ | host | torrents only |
-| ffmpeg + ffprobe | host | must be on PATH |
-| Tailscale | host + viewers | the free personal plan is enough |
-| A current browser | everyone | Chrome, Edge, Firefox, Safari |
+| Python 3.10+ | 主持人 | |
+| Node.js 22+ | 主持人 | 只有播种子才需要 |
+| ffmpeg + ffprobe | 主持人 | 必须在 PATH 里 |
+| Tailscale | 主持人 + 观看者 | 免费个人版够用 |
+| 当前版本的浏览器 | 所有人 | Chrome、Edge、Firefox、Safari |
 
-Quick install on Windows (one command per line):
+Windows 快速安装，一行一条：
 
 ```powershell
 winget install Python.Python.3.12
@@ -51,15 +51,15 @@ winget install Gyan.FFmpeg
 winget install Tailscale.Tailscale
 ```
 
-## Setup
+## 安装
 
-**Windows installer:** [`CoWatch-Setup-<version>.exe`](https://github.com/erkinavcii/CoWatch/releases/latest) (on the Releases page) installs Co-Watch for your user only (no administrator), with ffmpeg and Node inside, a Start menu shortcut and an uninstaller. Starting it puts an icon in the tray (next to the clock) and opens the room in the browser. The icon's menu opens the room, copies the friends' link, opens Settings or quits; quitting also stops the HTTPS link and the torrent helper. It starts with "Anyone with the link (Funnel)", so only Tailscale needs installing, and the Share card says what to do. Settings and the room key live in `%APPDATA%\CoWatch` and stay when you update or remove the app. Windows SmartScreen warns about an unsigned app the first time: "More info → Run anyway". The app tells the host when a new version is out: once a day it asks GitHub for the latest release, and the Share card and Settings show "Co-Watch 0.3.0 is out" with a link to its page (nothing updates by itself; `UPDATE_CHECK=0` turns the check off). Settings and the tray menu show the version you run.
+**Windows 安装包：**[Releases 页面](https://github.com/erkinavcii/CoWatch/releases/latest)的 `CoWatch-Setup-<version>.exe`，只装给当前用户，不需要管理员权限，ffmpeg 和 Node 都内置，有开始菜单快捷方式和卸载程序。启动后时钟旁边的托盘里多一个图标，浏览器自动打开房间。托盘菜单能打开房间、复制朋友链接、打开设置、退出；退出时 HTTPS 链接和 torrent helper 一起停。默认以“任何有链接的人（Funnel）”模式启动，朋友不用装 Tailscale，你自己装好就行，分享卡片会一步步告诉你做什么。设置和房间密钥存在 `%APPDATA%\CoWatch`，更新、卸载都不会动它们。安装包没签名，Windows SmartScreen 第一次会拦一下，点“更多信息 → 仍要运行”。有新版本时应用会提醒主持人：每天查一次 GitHub 最新发布，分享卡片和设置里显示“Co-Watch 0.3.0 已发布”并附链接，不会自动更新，`UPDATE_CHECK=0` 可以关掉这个检查。当前版本在设置和托盘菜单里能看到。
 
-To build the installer: `.\tools\build_windows.ps1` (needs the `.venv` below, Inno Setup 6 and the torrent helper's npm packages; it downloads ffmpeg and Node once). `python tray.py` runs the same tray app from the source code. The version is written once, in `server/version.py`; the script reads it from there.
+自己构建安装包：`.\tools\build_windows.ps1`（需要下文的 `.venv`、Inno Setup 6 和 torrent helper 的 npm 包，构建时会下载一次 ffmpeg 和 Node）。`python tray.py` 是从源码跑同一个托盘应用。版本号只写在一处，`server/version.py`，构建脚本从那里读。
 
-Releases are built by GitHub Actions (`.github/workflows/release.yml`): change `VERSION` in `server/version.py`, commit, then push a matching tag (`git tag -a v0.3.0 -m "what changed"`, `git push origin v0.3.0`). The workflow builds the installer on Windows and puts it on that tag's release, making the release with the tag's message as its notes if it does not exist yet.
+正式发布走 GitHub Actions（`.github/workflows/release.yml`）：改 `server/version.py` 里的 `VERSION`，提交，推送同名标签（`git tag -a v0.3.0 -m "what changed"`，`git push origin v0.3.0`）。工作流在 Windows 上打安装包，挂到该标签的发布下；发布还不存在时，用标签说明文字建一个。
 
-From the source code (for developers, and on other systems), Windows (PowerShell, in the project folder):
+从源码运行（开发者，或其他系统），Windows 上在项目文件夹里用 PowerShell：
 
 ```powershell
 py -m venv .venv
@@ -69,136 +69,136 @@ copy .env.example .env      # optional, for developers: settings normally go on 
 .\.venv\Scripts\python run.py
 ```
 
-Python packages go into the project's `.venv` folder. `npm.cmd` instead of `npm` avoids PowerShell's script execution policy. If `py` is not available, use `python` in the first line. On macOS/Linux: `pip install -r requirements.txt`, `cd torrent-helper && npm install && cd ..`, `python3 run.py`.
+Python 包都装进项目的 `.venv`。用 `npm.cmd` 不用 `npm`，是避开 PowerShell 的脚本执行策略。没有 `py` 就把第一行换成 `python`。macOS/Linux：`pip install -r requirements.txt`，`cd torrent-helper && npm install && cd ..`，`python3 run.py`。
 
-A desktop shortcut when running from source: `powershell -ExecutionPolicy Bypass -File tools\masaustu-kisayolu.ps1` puts a "CoWatch" shortcut on the desktop (once is enough). It runs `tools\cowatch-baslat.ps1`, which starts Tailscale if it is off, starts `run.py` in a new window if the server is not running, and opens the room in the browser. It reads the port the way `run.py` does: environment variable, `.env`, or Settings. Closing the browser tab leaves the server running; closing that console window (or Ctrl+C) stops it, and with it the torrent helper and the Tailscale link.
+源码运行时想要桌面快捷方式：`powershell -ExecutionPolicy Bypass -File tools\masaustu-kisayolu.ps1`，桌面上多一个“CoWatch”图标，做一次就够。点它会运行 `tools\cowatch-baslat.ps1`：Tailscale 没开就启动，服务器没跑就在新窗口启动 `run.py`，然后在浏览器打开房间。端口读法和 `run.py` 一致：环境变量、`.env`、设置，依次找。关浏览器标签页服务器照常跑；关控制台窗口（或 Ctrl+C）才停，torrent helper 和 Tailscale 链接跟着一起停。
 
-`run.py` prints two links (its console messages are in Turkish):
+`run.py` 打印两个链接，控制台消息是土耳其语：
 
 ```
 Bu bilgisayardan:  http://localhost:8000/?k=KEY                  <- this computer
 Arkadaşlar için:   https://pc.tail1234.ts.net/?k=KEY              <- send this one to your friend
 ```
 
-The key in the link is the room's password; the browser stores it as a cookie on first visit. It lives in `data/access_key.txt`; "Make a new room key" under Settings → Advanced replaces it, and old links stop working.
+链接里的密钥就是房间密码，浏览器第一次访问存成 cookie，密钥本体在 `data/access_key.txt`。设置 → 高级里“生成新的房间密钥”可以换，旧链接随即失效。
 
-**Setup wizard:** the first time the app starts (installer or `run.py`), the host's page opens a short wizard with a progress bar: language, how friends come in, Tailscale, the friends' link, an optional OpenSubtitles account and optional add-ons. It checks each step by itself every few seconds: it opens Tailscale's download page and goes on once Tailscale is installed (it looks on PATH and in the usual folders; "I installed it in another folder" picks `tailscale.exe` by hand), shows where to click to log in (a drawn tray menu on Windows) and waits for the login, then for the link. It only suggests add-ons that host no films themselves (Stremio's official OpenSubtitles v3; Cinemeta and Public Domain Movies are already in). At the end a cursor shows where the link, Settings, Browse, the film and the subtitles are. Closing it at any step ends it too; the "Setup" button on the Share card opens it again.
+**安装向导：**第一次启动（安装包或 `run.py` 都算），主持人页面打开一个带进度条的向导：选语言、朋友怎么进来、Tailscale、朋友链接，再加可选的 OpenSubtitles 账号和插件。每一步它自己每隔几秒检查：打开 Tailscale 下载页，装好了自动往下走（在 PATH 和常见文件夹里找，装在别处就点“我装在了别的文件夹”手动选 `tailscale.exe`）；登录该点哪里，Windows 上画了个托盘菜单示意；登录完成、链接出来，逐步放行。推荐的插件只限不托管电影的（Stremio 官方的 OpenSubtitles v3；Cinemeta 和 Public Domain Movies 已内置）。最后有光标指一遍链接、设置、浏览、电影、字幕各在哪。任何一步关掉向导都算结束，分享卡片上的“安装向导”按钮能重新打开。
 
-**Share card and settings:** on the host computer the page shows a "Share" card: the friends' link with a Copy button and a QR code, and Tailscale's state with what to do about it (download it, open it, log in, allow Funnel, try again). Its "Settings" button sets how friends come in (Funnel, Serve or plain http), picture quality, whether everyone waits when someone stalls ("Wait for everyone" or the optional "60 s rule"), film folders, who opens films, the OpenSubtitles account and, under Advanced, the port, the torrent upload limit, STUN servers and a new room key. They are kept in `data/settings.json`. Saving restarts the server for a few seconds (an open film closes; pages reconnect by themselves). A value set in `.env` wins and shows locked on the page. Only the host computer sees the card and the settings. With Funnel, "Measure the link" under the connection choice downloads 24 MB from the room's own public link, through Tailscale's relay like a friend would (the name is looked up with Cloudflare's public DNS, since on this computer it points inside the tailnet), and says e.g. "≈ 7.4 Mbps through Funnel: a film of up to ≈ 6.2 Mbps for 1 friend, ≈ 3.1 Mbps for 2 friends". With Serve each friend has their own path, so there is no test.
+**分享卡片和设置：**主持人页面上有一张“分享”卡片：朋友链接带复制按钮和二维码，下面是 Tailscale 当前状态和下一步该做什么（下载、打开、登录、允许 Funnel、重试）。“设置”按钮管这些：朋友怎么进来（Funnel、Serve 或普通 http）、画质、有人卡住时是否全屋一起等（“等所有人”或可选的“60 秒规则”）、电影文件夹、谁能打开电影、OpenSubtitles 账号；高级选项里还有端口、种子上传上限、STUN 服务器、换房间密钥。设置存在 `data/settings.json`，保存时服务器重启几秒，正在放的电影会关，页面自己重连。`.env` 里写的值优先，页面上显示为锁定。卡片和设置只有主持人的电脑看得到。走 Funnel 时，连接方式下面有“测一下链路”：从房间的公开链接下载 24 MB，像朋友一样绕 Tailscale 中继（域名用 Cloudflare 公共 DNS 解析，因为本机解析指向 tailnet 内部），测完给出类似“≈ 7.4 Mbps 经 Funnel：1 位朋友电影最高 ≈ 6.2 Mbps，2 位 ≈ 3.1 Mbps”。走 Serve 每位朋友各有各的路径，没这个测试。
 
-![Host Share, Film and Subtitles cards on the left with the friends' link, QR code, film folder, dual subtitle timing controls, OpenSubtitles/AI translation and auto-align; the Settings dialog on the right with Funnel, Serve and plain http modes, picture quality, stalling rule, film folders and OpenSubtitles.](docs/images/share-and-settings.png)
+![左边主持人的分享、电影、字幕卡片：朋友链接、二维码、电影文件夹、双字幕时间控制、OpenSubtitles/AI 翻译、自动对齐；右边设置对话框：Funnel、Serve、普通 http 三种模式，画质，卡住规则，电影文件夹，OpenSubtitles。](docs/images/share-and-settings.png)
 
-**HTTPS with Tailscale Serve:** when Tailscale is running, `run.py` starts `tailscale serve` and gives your friends an `https://….ts.net` link; browsers open the camera and microphone only on secure pages. Once, in the [Tailscale admin console](https://login.tailscale.com/admin/dns), turn on MagicDNS and HTTPS Certificates (if something is missing, `tailscale serve` prints a link to enable it). The computer's name ends up in public certificate logs, so rename it first if it contains personal details. Serve stops together with `run.py`. The server then listens only on this computer, so the old `http://100.x.y.z:8000` link no longer works. With "Plain http" under Settings (`TAILSCALE_SERVE=0` in `.env`), or without Tailscale, you get plain http links as before (and Windows asks for firewall permission for Python).
+**Serve 模式走 HTTPS：**Tailscale 在运行，`run.py` 就启动 `tailscale serve`（Serve 是 Tailscale 在 tailnet 内部提供 HTTPS 的功能），朋友拿到 `https://….ts.net` 链接。摄像头和麦克风浏览器只在安全页面放行，所以这一步省不掉。事先在 [Tailscale 管理控制台](https://login.tailscale.com/admin/dns) 打开 MagicDNS 和 HTTPS Certificates，缺哪样 `tailscale serve` 会打印启用链接。电脑名会进公开证书日志，名字里有个人信息的话先改名。Serve 随 `run.py` 一起停，服务器此后只监听本机，旧的 `http://100.x.y.z:8000` 链接作废。设置里选“普通 http”（`.env` 里 `TAILSCALE_SERVE=0`）或没装 Tailscale，就是老式 http 链接，Windows 会弹防火墙许可，允许 Python 即可。
 
-**For your friend:** they install Tailscale and you invite them to your tailnet from the Tailscale admin console (the free personal plan allows 6 users). Sharing only this computer is enough for the film, but then two friends cannot reach each other for camera and voice. Then they open the link, type their name and press "Join".
+**朋友走 Serve 进来：**朋友装 Tailscale，你在管理控制台邀请他进你的 tailnet，免费个人版能容纳 6 个用户。只共享你这台电脑，够看电影；但两位朋友之间想通摄像头和语音，得让他们彼此也能连通。进来之后打开链接，填名字，点“加入”。
 
-**Without Tailscale for your friend (Funnel):** with "Anyone with the link (Funnel)" under Settings (`TAILSCALE_FUNNEL=1` in `.env`), `run.py` starts `tailscale funnel` instead: the same `https://….ts.net` link, but open to the whole internet, so your friend needs only a browser. The first time, `tailscale funnel` prints a link to allow Funnel for this computer; the Share card shows it as an "Allow" button. The key in the link is then the room's only lock, so send it only to the people you watch with. Voice and camera then find their way through home routers with Cloudflare's free STUN server; on some networks (strict company or mobile networks) they may still not connect. The film goes through Tailscale's relay servers, which have a bandwidth limit Tailscale does not publish. In one measurement about 7–8 Mbps reached a viewer through Funnel while the home upload itself had about 30 Mbps, so files up to about 5–6 Mbps play comfortably. With picture quality on "Automatic" (the default), heavier files are therefore converted to 4.5 Mbps on Funnel (see "Upload speed"). Every friend coming over Funnel pulls their own copy through the same relay, so on "Automatic" the stream also gets its share of a 6 Mbps budget (`FUNNEL_BUDGET_KBPS`): 3 Mbps each for two friends, 2 Mbps for three, never below 1.5 Mbps; an H.264 file whose copies would add up to more than the budget is converted instead of sent as it is. The host on this computer does not count. The film opens with the number of friends in the room then. When more join while it plays, the stream is not restarted by itself (everyone's film would stop for a few seconds): the host and co-hosts get a notice ("3 friends are watching through Funnel now: the film fits better at 2.0 Mbps. Re-encode now?") with a button that restarts it where the room is. They are asked once for each new, higher number; when friends leave nothing is asked, and the next seek beyond the converted part (or the next film) gives the better picture back. The media card then says why the bitrate is lower (e.g. "4.0 Mbps → 2.0 Mbps · for 3 friends").
+**朋友不装 Tailscale，走 Funnel：**设置里选“任何有链接的人（Funnel）”（`.env` 里 `TAILSCALE_FUNNEL=1`），`run.py` 改启 `tailscale funnel`。链接还是 `https://….ts.net`，但对整个互联网开放，朋友只开浏览器。第一次启动会打印一个链接，用来给这台电脑开通 Funnel，分享卡片上显示为“允许”按钮。这个模式下链接密钥是房间唯一的锁，只发给一起看的人。语音和摄像头靠 Cloudflare 免费 STUN 服务器穿家用路由器，严格的公司网络、移动网络上可能还是连不上。电影走 Tailscale 中继，中继带宽上限官方没公布；实测家里上传约 30 Mbps 时，经 Funnel 到观看者约 7–8 Mbps，5–6 Mbps 以内的文件播得舒服。画质“自动”（默认）时，更重的文件在 Funnel 上压到 4.5 Mbps（见“上传带宽”）。每位 Funnel 朋友都从同一中继拉自己的一份，所以“自动”下还要分 6 Mbps 总预算（`FUNNEL_BUDGET_KBPS`）：两位朋友每人 3 Mbps，三位每人 2 Mbps，下限 1.5 Mbps。H.264 文件几份加起来超预算，就转码不直发。主持人在本机看，不占名额。码率按打开电影时房间里的人数定。播放中途又有人进来，不会自动重启流（那会让所有人停几秒），主持人和受信任的朋友收到通知：“现在有 3 位朋友经 Funnel 观看：电影在 2.0 Mbps 时更合适。现在重新编码吗？”点按钮就在当前位置重启。每多一个新人数只问一次；有人离开不问，下次跳出已转码区间或换下一部电影，画质自己涨回来。媒体卡片会写清码率为什么低，比如“4.0 Mbps → 2.0 Mbps · 为 3 位朋友”。
 
-## Usage
+## 用法
 
-1. **Open a film:** for your own file, press "Browse…" and pick it in the file dialog that opens on the host computer, or type its full path into "File path on this computer" and press "Open file" (for security, both only appear on the host computer). With a film folder set (Settings → Film folders, or `LIBRARY_DIRS` in `.env`), its videos are listed under "Film folder" with a search box; one click opens one. For a torrent, paste the magnet link and press "Add torrent"; if it holds several videos, pick one from the list. A torrent is not downloaded whole before it plays: only the chosen file, its beginning and end first (the container's header and index), then in playing order, so the film starts once the first few seconds are there. While a film opens, the stage shows each step with a bar and, for a torrent, its peers, speed and what has come so far; buttons that wait show a spinner. "Cancel" there stops an open that hangs (a torrent nobody shares can wait for peers for minutes), and opening another film replaces the one still opening; the film playing until then goes on either way. **Several sound tracks** (dubbed and original): the media card shows a "Sound" choice; it changes the sound for everyone, and the stream starts again from where the room is. **Disk space:** films opened from a torrent are downloaded to this computer and pile up; Settings → Storage shows how much they take and "Clean up" deletes all but the film playing. While a torrent plays, the host also has "🗑 Delete the others (6 GB)" and "📂 Open folder" under its download bar in the media card. **Series:** when the film is one episode of a season torrent, a film folder or (for the host) a folder on this computer, the media card shows "Next episode: S01E05 World On Fire", and in the last minute a card over the picture offers it too, to whoever may open it. The order comes from the file names (`S01E05`, `1x05`, `Episode 5`, `E05`, an anime's `- 05`), else by name; samples are skipped. The next episode keeps the sound language chosen for the one before, and your subtitle languages pick its subtitles as usual. **Resume:** the server remembers where each film was left (`data/positions.json`, the last 200 films); a film opened again starts paused there, and everyone sees "Resumed at 42:10" with "Start from the beginning". Films watched to their last two minutes are forgotten. **Pictures over the seek bar:** hovering the bar (or dragging it with a finger) shows a small picture of that moment and its time, as on video sites. The server makes them in the background, a few seconds after the film opens (about 5 s for a 50-minute episode here, decoding only keyframes on the graphics card): for a file on this computer at once, for a torrent once it has fully downloaded, never for an add-on's web stream (that would read the whole film from someone else's server once more). They are kept in `data/thumbs` for the 20 films opened last (about 0.5 MB each).
-2. **Browse:** the "Browse" card shows catalogs from [Stremio add-ons](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md): posters, search, seasons and episodes, and the sources the add-ons know for a film or episode. "Open" plays a source for everyone. Two add-ons that host no content come built in: Cinemeta (catalogs and details) and Public Domain Movies (films out of copyright). The host can add other add-ons by their `…/manifest.json` address under "Add-ons"; they are kept only on that computer, in `data/addons.json`. "Import from Stremio" there adds the add-ons already installed in the Stremio desktop app on the same computer: it reads Stremio's add-on list from disk (Stremio need not be running) and adds the ones that answer; the Stremio account itself is not touched. For a film opened from an add-on, "Search the add-ons" under "Add subtitles" lists the subtitles those add-ons offer, matched by the film's id and file hash. Add-ons give no names, so several in one language are numbered in the add-on's order (#1 is usually the best match). Adding one makes it your main subtitle when you had none or one in the same language, so trying the next one after an out-of-step one is a single click; one already added offers "Make it main", and a deleted one can be added again. The list under "Subtitles for this film" marks your main and second one. Long lists stay short: sources sit in a box of their own with a search field (every word must match), an add-on picker and quality buttons (4K, 1080p, 720p, SD, read from the source's name and description), 15 at a time; add-on subtitles show your own languages first, 8 at a time. Scrolled down to them, the film follows in a small box in the corner (a click scrolls back, ✕ hides it until you scroll up again). In Chrome and Edge, the window button next to fullscreen puts the film in its own small window that stays on top of every app and monitor, subtitles, pointers and drawings included.
-3. **Add subtitles:** under "Add subtitles", search OpenSubtitles by language codes (e.g. `tr,en,ru`) or upload an `.srt/.ass/.vtt` file. Old encodings such as Turkish `cp1254` and Russian `cp1251` are fixed automatically. **Nothing in your language?** "Translate it with AI" below the searches translates a subtitle in the room (the English one first) with a language model: choose the provider under Settings → Automatic subtitle translation. AI models understand the context: DeepSeek, Claude, Gemini, Kimi, OpenAI, OpenRouter, or a model on this computer with Ollama or LM Studio (free, the text stays on your computer); anything else that speaks the OpenAI or Anthropic protocol under "Custom". Translation services go line by line, without the film's context, and most have a free allowance: Microsoft Translator (about 2 million characters a month on Azure's free plan, about 30–40 films), DeepL (500,000 a month, very good), Google Cloud Translation (500,000 a month, needs a billing account), LibreTranslate (open source, on this computer, no account) and MyMemory (no account, 5,000 characters a day, 50,000 with an e-mail address: for short tries). The list says which need an account. Google Translate's unofficial free address is left out on purpose: using it breaks Google's terms. "List models" asks the provider which models it has, "Try" translates two lines. Only numbered lines of text go out, no timestamps; a brief of the film comes first (characters, who speaks formally to whom), then the lines in chunks. It takes a minute or two for a film, everyone sees the progress, and the translation joins everyone's list and is kept, so the same film is never paid for twice. A film costs from about two cents to about a dollar depending on the model. By default only the host and trusted friends can start one, since the host pays. The plan behind it: [docs/altyazi-ceviri-plani.md](docs/altyazi-ceviri-plani.md) (in Turkish). **Subtitles inside the file** (an MKV's text tracks, e.g. anime "Multi-Subs" releases) join the list by themselves, marked "in the file", in sync with the file: at once for a file on this computer, once the download has finished for a torrent (they are spread over the whole file). Picture subtitles (Blu-ray PGS) cannot be turned into text, and an add-on's web stream is not read again for them.
-4. **Pick your own subtitles:** uploaded subtitles go to everyone's list, but each viewer picks what shows on their own screen. The "main subtitle" is the large white line at the bottom. The "second subtitle" is optional and shows as a smaller yellow line above it, for watching in two languages at once (you TR + EN, your friend RU + EN). Text size and height are personal too, and so is the timing offset, which each subtitle keeps on its own: a Russian subtitle made for another release can be 2 s early while the Turkish one is 1 s late, and the offset you give a subtitle is still there the next time you pick it. **Auto-align:** in the list under "Subtitles for this film", "Auto-align" fits a subtitle from another release onto one that matches the file (the file's own subtitle, or one matched by the file's hash, is offered first; any other can be picked). When lines start and stop does not depend on the language, so a Russian subtitle can be aligned to a Turkish one. It finds the shift, a frame-rate change (25 → 23.976 and the like) and a scene cut out of one release (two parts with their own shift), takes a second or two, and adds the result to everyone's list as a new subtitle ("Russian · OpenSubtitles #1 · aligned"); the old one stays. Two subtitles that do not look alike are not aligned. It is done in Python on the subtitles alone; aligning to the film's sound is a later step. Who may start it: like a translation.  To find the offset, "Align" next to a subtitle's offset opens its lines in the chat's place (beside the film on a wide screen, under it on a phone): search for a distinctive line (a name, say), and tap it when you hear it, or press "Heard it now" first and pick the line afterwards. One line moves the whole subtitle; a second one at least 10 minutes away also fixes a subtitle made for another frame rate (25 → 23.976 and the like), which drifts more and more otherwise. The film never stops for it, and nobody else's subtitles change. Preferred languages are remembered, so in a new film a subtitle in that language is selected automatically.
-5. **Pointers and pokes:** everyone's pointer shows over the video as a ball with eyes, their name and their colour (it fades after 4 s without movement). Clicking the video makes your ball blink, sends out a ring and plays a short sound for everyone, pitched by colour. The bell on the right turns the sound off. The same click plays or pauses the film for everyone; a double click goes fullscreen without pausing; when someone pauses, the others see who did at the top of the picture. On the join screen you pick your colour and an animal (cat, bear, bunny, fox, panda, mouse, dog, or the plain ball): your ball, and your tile while your camera is off, wear its ears and snout, and close their eyes into happy arcs while you talk. The colour button changes both later.
-6. **Drawing:** draw on the video for everyone with the pen on the right (`d`); strokes appear live and land on the same spot of the film whatever the screen size. While the film plays, strokes fade after a few seconds; while it is paused, they stay. The eraser under the pen (`e`) rubs out, for everyone, the part of anyone's drawing it passes over; the choice beside it switches to taking away whole lines it touches. The colour button changes your colour (ball and pen), the bin clears everyone's drawings.
-7. **Voice:** the microphone button next to the time (`Ctrl+D`) turns your microphone on and off; it starts off, and red means off. The sound goes straight to the others, not through the server. Off really releases the microphone (the red dot on the tab goes away), and a crossed-out microphone shows next to your name. Whoever talks glows in their colour, at the top and on their ball, and the film gets quieter for a moment. The arrow next to the button picks the microphone and turns that off. Click someone's name at the top to set how loud you hear them. Use headphones until echo has been tested with speakers. Friends need the HTTPS link (see Setup); browsers do not open the microphone over plain http.
-8. **Camera:** the camera button (`Ctrl+E`) works the same way; off turns the camera light off. While anyone's camera is on, small tiles appear over the top right of the video, without shrinking the film: the picture of those with their camera on, the coloured ball of the others, your own picture mirrored at the bottom. They stay in fullscreen; on a phone they line up along the top. The arrow next to the button picks the camera and hides your own tile or all tiles. Clicking a camera that is on shows it large over the picture (click again, ✕ or `Esc` to make it small); drag it to move it and pull its bottom right corner to make it bigger or smaller, and it stays where you put it (also in fullscreen and next time); clicking someone without a camera, or right-clicking any tile, sets that person's volume. With many tiles on a short picture they get smaller instead of being cut off. Drag the tiles to any corner; the small button on their corner makes them smaller. A camera sends at most about 0.5 Mbps to each viewer.
-9. **Before joining:** the join screen has the same microphone and camera buttons with a preview and a level meter, as in Meet; whatever is on there is on when you join. Both start off.
-10. **Trusting a friend:** the host can click a friend's name at the top and press "Let them open the film folder". The friend then sees the "Film folder" list too and can open films from it for everyone, but cannot type paths, reach other files on the disk or change the add-ons. A small "trusted" label shows next to their name; "Take it back" in the same place ends it. The trust belongs to the friend's browser, so it survives a dropped connection, and lasts until the app restarts. Anyone with the link can open torrents and add-on sources and close the film; with "Only you and the friends you trust" under Settings (`MEDIA_CONTROL=trusted` in `.env`), only the host and trusted friends can. The same box has "Remove from the room": for a page left open somewhere, or an entry from a phone that never finished (those show as "?"). The page removed goes back to the join screen and does not reconnect by itself; joining there again brings it back.
-11. **Screen sharing:** the screen button next to the camera shares a window, a browser tab or the whole screen, with its sound when the browser offers it (Chrome and Edge on Windows). The shared screen covers the film for everyone and the film pauses until the share ends; pointers and the pen work on it too. One screen at a time. The host and trusted friends share at once; anyone else first picks what to share, then waits while the host (or a trusted friend) sees "… wants to share their screen" with "Allow" and "Decline". Nothing is sent before that, and without an answer the request lapses after 30 seconds. If someone is already sharing, allowing a new share ends theirs. The host can stop anyone's share from their name at the top. The picture goes straight to the others, like the camera (not through Funnel). The arrow next to the screen button sets the sharer's quality: Auto (up to 4 Mbps per viewer; when the link or the processor falls short, motion stays smooth and the picture gets blurry), High (up to 10 Mbps; the picture stays sharp and frames drop instead) or Low (at most 720p and 1.5 Mbps). The same menu shows the live picture size, frame rate and bitrate, and whether the link or the processor is holding it back; DRM-protected sites (Netflix and the like) show black in a share.
-12. **Chat:** on a wide screen the chat is a column right of the film, as tall as the film; on a phone held upright it is a box under the film. ✕ closes it and the speech bubble in the controls (`c`) brings it back. In fullscreen, in the small window and on screens in between (a tablet, a phone on its side) the same chat opens over the bottom left of the video instead, with the bubble or `c`; there `Esc` closes it. Enter sends. While it is closed, new messages show in the same corner for a few seconds and a number on the button counts them; while the controls are hidden a small dot stays in the bottom left corner, and the tab's title shows the count when you are in another tab. The last 100 messages wait for those who join later; they live only in the host computer's memory and are gone when the app restarts. At most 500 characters per message, and five in a row before a short wait. Web addresses (http and https) become links that open in a new tab; a long one is shortened in the middle, and the whole address shows on hover and is what gets copied.
-13. **On a phone:** the header stays one line (the names scroll sideways), notices sit at the bottom, and the drawing tools hide with the controls while the film plays. On its side, the film takes the screen's height. On the iPhone, where a web page cannot go fullscreen, the fullscreen button makes the film fill the window. While the room plays, the screen does not dim or lock (on the HTTPS link). The lock screen, the notification and headset buttons show the film's name and play, pause and skip 10 s for the whole room, like the buttons on the page.
-14. **Connection drops:** the page reconnects to the room by itself, also when the link only goes quiet for a while (no answer from the server for 25 s), and comes back to where the film is; voice and camera connections that drop (Wi-Fi change, laptop sleep) are rebuilt by themselves.
-15. **Shortcuts:** space play/pause, ← → 10 s, `f` fullscreen, `m` mute the film, `d` pen, `e` eraser, `c` chat, `Ctrl+D` microphone, `Ctrl+E` camera, `Esc` pen, chat or a large camera off. Clicking the video plays or pauses. On touch screens, tapping the video only shows the controls; pausing for everyone takes the button. A quick double tap on the small picture goes fullscreen, wherever it lands. In fullscreen a double tap on the left or right quarter goes back or on 10 s for the room, and more taps right after add up (20, 30 s) into one seek; a double tap in the middle comes back to the small picture.
+1. **打开电影。**自己的文件：点“浏览…”在主持人电脑弹出的文件对话框里选，或把完整路径填进“这台电脑上的文件路径”点“打开文件”。两个入口只在主持人电脑上出现，防的是别人摸到你的磁盘。设了电影文件夹（设置 → 电影文件夹，或 `.env` 里 `LIBRARY_DIRS`），文件夹里的视频列在“电影文件夹”下，带搜索框，点一下打开。种子：粘贴磁力链接，点“添加种子”，里面有多个视频就从列表选一个。不用等整包下完：只下选中的文件，开头和结尾（容器头和索引）优先，然后按播放顺序下，头几秒到了就开播。打开过程中，画面区用进度条显示走到哪一步，种子还显示节点数、速度、下到多少；等待中的按钮转圈。点“取消”能停掉卡住的打开（没人做种可能等节点等几分钟）；打开另一部会顶掉正在打开的这部；正在放的那部不受影响，照常播。**多条音轨**（配音、原声）：媒体卡片里有“声音”选项，切换对所有人生效，流从当前位置重新开始。**磁盘空间：**种子打开的电影下到本机，越堆越多；设置 → 存储能看到占了多少，“清理”删掉除正在放的之外的全部。种子播放时，主持人在媒体卡片下载条下还有“🗑 删除其他的（6 GB）”和“📂 打开文件夹”。**剧集：**当前这集来自整季种子、电影文件夹，或主持人电脑上某个文件夹，媒体卡片会显示“下一集：S01E05 World On Fire”，最后一分钟画面上也弹卡片，有权打开的人能点。集数顺序从文件名认（`S01E05`、`1x05`、`Episode 5`、`E05`、动画的 `- 05`），认不出按名字排，样片跳过。下一集沿用上一集的声音语言，字幕按你的语言偏好照常选。**续播：**每部电影停在哪，服务器记着（`data/positions.json`，最近 200 部）。再打开就暂停在那个位置，所有人看到“已在 42:10 续播”和“从头播放”。看到最后两分钟的，不记。**进度条预览图：**鼠标悬停或手指拖动进度条，显示那一刻的小图和时间，跟视频网站一样。图在后台生成，电影打开几秒后开始（一集 50 分钟的剧这里约 5 秒，只在显卡上解关键帧）。本机文件立刻生成；种子等下完才生成；插件的网络流不生成，那等于把整部电影从别人服务器再读一遍。预览图存 `data/thumbs`，保留最近打开的 20 部，每部约 0.5 MB。
+2. **浏览片源。**“浏览”卡片是 [Stremio 插件](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md) 给的目录：海报、搜索、季和集，还有插件知道的片源。点“打开”，这个片源放给所有人看。内置两个不托管内容的插件：Cinemeta（目录和详情）、Public Domain Movies（公共领域电影）。主持人能在“插件”下用 `…/manifest.json` 地址加别的插件，只存在本机 `data/addons.json`。“从 Stremio 导入”把同一台电脑 Stremio 桌面应用里装好的插件加进来：读磁盘上的插件列表，Stremio 不用运行，有回应的才加，Stremio 账号不碰。从插件打开的电影，“添加字幕”下有“搜索插件”，列插件提供的字幕，按电影 id 和文件哈希匹配。插件不给字幕起名，同语言多条按插件顺序编号，#1 通常匹配最好。添加字幕时，你还没有主字幕、或主字幕同语言，它自动成为主字幕，试下一条对不上的只要点一下；已添加的能“设为主字幕”，删掉的能重新添加。“这部电影的字幕”列表里标着你的主字幕和第二字幕。长列表做了收纳：片源在自己的框里，带搜索框（每个词都要命中）、插件选择器、画质按钮（4K、1080p、720p、SD，从片源名字和描述里认），一次显示 15 个；插件字幕你的语言排前面，一次 8 个。往下滚动找片源时，电影缩到角落小框跟着（点它滚回去，✕ 隐藏到你再往上滚）。Chrome 和 Edge 里，全屏旁边的窗口按钮把电影放进独立小窗，置顶在所有应用和显示器之上，字幕、指针、涂画都在里面，也就是画中画。
+3. **添加字幕。**“添加字幕”下按语言代码搜 OpenSubtitles，比如 `zh,en,ru`；或直接上传 `.srt/.ass/.vtt` 文件。GBK、Big5 这类旧编码自动修正，样本里的土耳其语 `cp1254`、俄语 `cp1251` 也一样。**没有你的语言，就用 AI 翻。**搜索下面的“用 AI 翻译”拿语言模型译房间里已有的字幕，优先译英文那条，服务商在设置 → 字幕自动翻译里选。AI 模型懂上下文：DeepSeek、Claude、Gemini、Kimi、OpenAI、OpenRouter，或 Ollama、LM Studio 在本机跑的模型（免费，文本不出这台电脑）；其他兼容 OpenAI 或 Anthropic 协议的放“自定义”。逐行翻译的服务不懂电影上下文，胜在多有免费额度：Microsoft Translator（Azure 免费版每月约 200 万字符，够 30–40 部电影）、DeepL（每月 50 万，质量很好）、Google Cloud Translation（每月 50 万，要绑计费账号）、LibreTranslate（开源，本机运行，不用账号）、MyMemory（不用账号每天 5000 字符，留邮箱每天 50000，适合短试）。哪些需要账号，列表里写了。Google 翻译的非官方免费接口故意不收，用它违反 Google 条款。“列出模型”向服务商问有哪些模型，“试一下”先译两行看看。发出去的只有带编号的文本行，没有时间戳；先发电影简介（人物关系、谁对谁用敬语），再分块发台词。一部电影一两分钟，进度所有人可见，译文进每个人的列表并存下来，同一部电影不用付两次钱。花费一部约两美分到一美元，看模型。默认只有主持人和受信任的朋友能发起，钱是主持人付的。设计说明在 [docs/altyazi-ceviri-plani.md](docs/altyazi-ceviri-plani.md)（土耳其语）。**文件内嵌的字幕**（MKV 文本轨，比如动画的“Multi-Subs”版）自动进列表，标“在文件里”，与文件同步：本机文件立刻进，种子下完才进（字幕轨散布在整个文件里）。图形字幕（蓝光 PGS）转不成文本；插件网络流也不会为找字幕把文件再读一遍。
+4. **选自己的字幕。**上传的字幕进所有人的列表，屏幕上显示哪条各选各的。“主字幕”是底部大号白字；“第二字幕”可选，在主字幕上方一行小黄字，两种语言同看（你中文 + 英文，朋友俄文 + 英文）。字号、高度、时间偏移都只影响自己，偏移还按字幕分别记：给另一个版本做的俄文字幕可能早 2 秒，土耳其语那条晚 1 秒，你调好的偏移下次选同一条还在。**自动对齐：**“这部电影的字幕”列表里点“自动对齐”，把对不上版本的字幕贴合到一条与文件匹配的字幕上。文件自带字幕、按哈希匹配的字幕优先推荐，选别的也行。台词起止时间与语言无关，所以俄文字幕能对齐到土耳其语字幕上。对齐算三件事：整体平移、帧率差（25 → 23.976 这类）、某个版本剪掉一场戏造成的分段平移。一两秒算完，结果作为新字幕进所有人的列表（“Russian · OpenSubtitles #1 · 已对齐”），旧的那条保留。两条字幕长得完全不像，就不对齐。计算在 Python 里只对字幕文本做；对齐到电影声音是后面的事。谁能发起，和翻译一样。**手动找偏移：**字幕偏移旁的“对齐”在聊天位置打开台词列表（宽屏在电影旁边，手机在电影下面）。搜一句有辨识度的台词，比如带人名的；听到时点它，或先点“刚听到了”再选台词。点一句，整条字幕平移；再点一句相隔至少 10 分钟的，还能修正帧率差（25 → 23.976 这类），不然越往后漂得越远。整个过程电影不停，别人的字幕不受影响。语言偏好会记住，新电影里该语言的字幕自动选中。
+5. **指针和戳一下。**每个人的指针是一个带眼睛的球，带名字和颜色，浮在画面上方，4 秒不动淡出。点画面，你的球闪一下、荡开一圈波纹，所有人听到一声短音，音高由你的颜色决定；右边的铃铛关声音。同一次点击也对所有人播放或暂停；双击进全屏，不暂停。有人暂停，画面顶部写明是谁。加入时选自己的颜色和动物（猫、熊、兔子、狐狸、熊猫、老鼠、狗，或普通圆球）：你的球、摄像头关着时的小窗，都长着它的耳朵和口鼻，你说话时眼睛弯成开心的弧线。颜色按钮之后能改这两样。
+6. **涂画。**右边画笔（`d`）在画面上画，所有人实时看到，不管屏幕多大都落在电影同一位置。播放时笔画几秒后淡出，暂停时留着。画笔下面的橡皮（`e`）擦掉经过之处任何人的涂画；旁边的选项切换成整条线一起拿掉。颜色按钮改球和画笔的颜色，垃圾桶清掉所有人的涂画。
+7. **语音。**时间旁的麦克风按钮（`Ctrl+D`）开关麦克风，默认关，红色表示关着。声音直达其他人，不经服务器。关麦克风是真释放，标签页红点消失，名字旁出现划掉的麦克风图标。谁说话，谁的名字和球就亮起自己的颜色，电影音量自动压低一会儿。按钮旁的箭头选麦克风、关掉压低效果。点顶部某人的名字，调你听他的音量。扬声器回声还没测好之前，戴耳机。朋友要用 HTTPS 链接进来（见“安装”），普通 http 页面浏览器不给麦克风。
+8. **摄像头。**摄像头按钮（`Ctrl+E`）同理，关掉就熄灯。有人开摄像头，画面右上出现小窗，不缩小电影：开着的人是实时画面，其他人是彩色球，你自己的画面镜像排在底部。全屏里小窗也在；手机上沿顶部排一行。按钮旁箭头选摄像头、隐藏自己的小窗或全部小窗。点开着的摄像头，它在画面上方放大（再点、✕ 或 `Esc` 缩回）；拖动移位，拉右下角缩放，位置记住，全屏和下次都算。点没开摄像头的人，或右键任意小窗，调那个人的音量。小窗太多、画面太矮时，小窗自动变小，不会被切掉。拖到任意角落都行，角上的小按钮能让它们再小一号。一路摄像头对每位观看者最多发约 0.5 Mbps。
+9. **加入之前先试设备。**加入界面有同样的麦克风、摄像头按钮，带预览和电平表，跟 Meet 里一样；那里开着，进房间就开着。两个默认都关。
+10. **信任一位朋友。**主持人点顶部朋友的名字，点“让他们打开电影文件夹”。朋友从此能看“电影文件夹”列表、从中开电影给所有人，但不能输路径、不能碰磁盘其他文件、不能改插件。名字旁出现“受信任”小标签，同一处点“收回”取消。信任记在朋友的浏览器里，断线重连还在，应用重启才失效。默认任何有链接的人都能开种子、开插件片源、关电影；设置里选“只有你和你信任的朋友”（`.env` 里 `MEDIA_CONTROL=trusted`），就只有主持人和受信任的朋友能动。同一个框里有“移出房间”，对付别处还开着的页面、手机上没走完加入流程的条目（显示为“?”）。被移出的页面退回加入界面，不会自动重连，重新加入即可。
+11. **共享屏幕。**摄像头旁的屏幕按钮共享窗口、浏览器标签页或整个屏幕，浏览器支持时带声音（Windows 上的 Chrome 和 Edge）。共享画面盖住所有人的电影，电影暂停到共享结束；指针和画笔在共享画面上照样能用。一次只能一个人共享。主持人和受信任的朋友点完直接共享；其他人选好要共享什么之后要等批准，主持人或受信任的朋友看到“……想共享他们的屏幕”，点“允许”或“拒绝”。批准前什么都不发，30 秒没人答复请求失效。已经有人在共享时批准新的，旧的结束。主持人点顶部名字能停掉任何人的共享。画面直达其他人，和摄像头一样不经 Funnel。屏幕按钮旁的箭头设共享画质：自动（每位观看者最高 4 Mbps，链路或处理器跟不上就保流畅、画面变糊）、高（最高 10 Mbps，保清晰、掉帧）、低（最高 720p、1.5 Mbps）。同一菜单实时显示画面尺寸、帧率、码率，还有是链路还是处理器在拖后腿。带 DRM 的网站（Netflix 之类）共享出来是黑屏。
+12. **聊天。**宽屏上聊天是电影右边一列，和电影等高；手机竖屏在电影下面的框里。✕ 关闭，控制条气泡按钮（`c`）叫回来。全屏、小窗、中间尺寸屏幕（平板、横屏手机）上，聊天改在画面左下打开，气泡或 `c` 唤出，`Esc` 关闭。回车发送。聊天关着时新消息在同一角落闪几秒，按钮数字计数；控制条隐藏时左下留小点；你在别的标签页，标签标题显示未读数。最近 100 条留给后来加入的人，只存在主持人电脑内存里，应用重启就没。每条最多 500 字，连发五条要等一小会儿。http、https 网址自动变链接，新标签页打开；长网址中间缩略，悬停看全，复制也是全的。
+13. **手机上。**顶栏保持一行，名字横向滚动；通知在底部；播放时涂画工具随控制条一起隐藏。横屏电影占满高度。iPhone 网页不能真全屏，全屏按钮让电影填满窗口。播放中屏幕不熄、不锁（HTTPS 链接上）。锁屏、通知、耳机按钮显示电影名，能对整个房间播放、暂停、快进/快退 10 秒，和页面按钮一样。
+14. **断线自己恢复。**页面自动重连房间，链路只是安静一会儿也算（25 秒没服务器答复就重连），回来落在电影当前位置。语音、摄像头连接断了（切 Wi-Fi、笔记本睡眠）也自己重建。
+15. **快捷键。**空格播放/暂停，← → 跳 10 秒，`f` 全屏，`m` 电影静音，`d` 画笔，`e` 橡皮，`c` 聊天，`Ctrl+D` 麦克风，`Ctrl+E` 摄像头，`Esc` 关画笔、聊天或放大的摄像头。点画面播放或暂停。触摸屏点画面只显示控制条，暂停全屋要用按钮。小画面任意位置快速双击进全屏。全屏时双击左四分之一快退、右四分之一快进 10 秒，连点累加（20、30 秒）合并成一次跳转；双击中间退回小画面。
 
-The interface is available in Turkish, English and Russian.
+界面语言有土耳其语、英语、俄语。
 
-## Quick test
+## 快速测试
 
-On one computer, with two browser windows:
+一台电脑，两个浏览器窗口，就能验一遍：
 
-1. In the project folder, generate a test video. It runs for 2 minutes, shows the current second as a big number, and like torrent files it has H.264 video and AC3 5.1 audio:
+1. 在项目文件夹生成测试视频，2 分钟长，画面是大号秒数，规格学种子文件，H.264 视频加 AC3 5.1 音频：
    ```powershell
    ffmpeg -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i "sine=frequency=440" -t 120 -c:v libx264 -g 48 -pix_fmt yuv420p -af volume=0.1 -c:a ac3 -ac 6 samples\test-video.mkv
    ```
-2. Start with `.\.venv\Scripts\python run.py`, open the "Bu bilgisayardan" (this computer) link, type your name and press Join.
-3. Press "Browse…" and pick `samples\test-video.mkv`, or paste its full path into "File path on this computer". In File Explorer you can right-click the file and choose "Copy as path"; the quotes are fine.
-4. Open the same link in a private window and join under another name.
-5. Under "Add subtitles", upload `samples\test.tr.srt` with language `tr` in the first window and `samples\test.ru.srt` with `ru` in the second. Both use old encodings (cp1254 and cp1251); Turkish and Russian letters should show correctly.
-6. Press play. The second in the subtitle should match the big number on screen, and both windows should stay on the same frame. Try seeking, pausing and the ±0.5 offset.
-7. Move the mouse over the video in one window: the other window shows a ball with your name and colour. Click: the ball blinks and both windows play a sound. Press `d` and draw; the stroke appears at the same spot in the other window.
+2. `.\.venv\Scripts\python run.py` 启动，打开“Bu bilgisayardan”（这台电脑）链接，填名字，点“加入”。
+3. 点“浏览…”选 `samples\test-video.mkv`，或把完整路径粘进“这台电脑上的文件路径”。文件资源管理器里右键文件“复制为路径”就行，带引号没关系。
+4. 无痕窗口打开同一链接，换个名字加入。
+5. “添加字幕”下，第一个窗口上传 `samples\test.tr.srt` 语言填 `tr`，第二个上传 `samples\test.ru.srt` 填 `ru`。两个都是旧编码（cp1254、cp1251），土耳其语和俄语字母应该正常显示。
+6. 点播放。字幕秒数对上画面大数字，两个窗口停在同一帧。再试跳转、暂停、±0.5 偏移。
+7. 一个窗口里鼠标移到画面上，另一个窗口出现带你名字和颜色的球；点一下，球闪，两个窗口都响一声。按 `d` 画一笔，另一个窗口同一位置出现。
 
-For a real torrent, use Sintel, the Blender Foundation's openly licensed (CC BY) film:
+想试真实种子，用 Sintel，Blender 基金会 CC BY 开放许可的电影：
 
 ```
 magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969&tr=udp%3A%2F%2Ftracker.empire-js.us%3A1337&tr=udp%3A%2F%2Ftracker.leechers-paradise.org%3A6969&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=wss%3A%2F%2Ftracker.btorrent.xyz&tr=wss%3A%2F%2Ftracker.fastcast.nz&tr=wss%3A%2F%2Ftracker.openwebtorrent.com&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2F&xs=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fsintel.torrent
 ```
 
-## Upload speed (per viewer)
+## 上传带宽（每位观看者）
 
-Required upload ≈ the file's bitrate × 1.3. If you don't know the bitrate: for a 2-hour film, file size in GB × 1.1 ≈ Mbps.
+上传需求 ≈ 文件码率 × 1.3。不知道码率就估：2 小时电影，文件大小（GB）× 1.1 ≈ Mbps。
 
-| Source | Bitrate | Comfortable upload |
+| 片源 | 码率 | 上传多少舒服 |
 |---|---|---|
-| Compact 1080p (2-hour film, 2-3 GB) | 2.5-3.5 Mbps | 5 Mbps |
-| 1080p WEB-DL (4-7 GB) | 5-8 Mbps | 8-10 Mbps |
-| 1080p BluRay encode (8-12 GB) | 9-14 Mbps | 15+ Mbps or convert |
-| Phone recording (1080p) | ~15-20 Mbps | convert |
-| Converted stream (`TRANSCODE_KBPS=5000`) | 5 Mbps | 8 Mbps |
+| 紧凑的 1080p（2 小时电影，2-3 GB） | 2.5-3.5 Mbps | 5 Mbps |
+| 1080p WEB-DL（4-7 GB） | 5-8 Mbps | 8-10 Mbps |
+| 1080p BluRay 压制（8-12 GB） | 9-14 Mbps | 15+ Mbps，或转码 |
+| 手机录制（1080p） | 约 15-20 Mbps | 转码 |
+| 转码后的流（`TRANSCODE_KBPS=5000`） | 5 Mbps | 8 Mbps |
 
-Multiply by two for two viewers. With a slow upload, choose "Limit by hand" under Settings → Picture quality (e.g. 6 Mbps; `MAX_COPY_KBPS=6000` in `.env`): heavier files are then converted automatically. SDR HEVC/x265 videos (Main or Main 10, up to `MAX_HEIGHT`) are sent without re-encoding (`hvc1`) too when everyone in the room has a browser that plays them; if an unsupported browser joins (or a browser fails to decode), playback switches to transcoding right away (until next seek after they leave). HDR HEVC and 4K files are converted; a converted stream gets at most twice the source's video bitrate (at least 1.5 Mbps), never more than `TRANSCODE_KBPS`: a 1.1 Mbps x265 episode becomes 2.2 Mbps, not 4.5; the media card shows both (e.g. "1.2 Mbps → 2.2 Mbps"). Converting uses the graphics card when one works (NVIDIA, Intel or AMD; tried for a moment at start, the CPU otherwise); the media card says which. In one measurement NVENC used a third of the CPU time of `libx264` and took half as long. `VIDEO_ENCODER` names one by hand.
+两位观看者，需求翻倍。上传吃紧就在设置 → 画质选“手动限制”，比如 6 Mbps（`.env` 里 `MAX_COPY_KBPS=6000`），更重的文件自动转码。SDR 的 HEVC/x265（Main 或 Main 10，不超过 `MAX_HEIGHT`）只要房间里每个浏览器都能播，也直发不转码（`hvc1`）；进来一个不支持的浏览器，或某个浏览器解码失败，立刻切转码，直到他离开后的下一次跳转。HDR 的 HEVC 和 4K 文件一律转码。转码码率封顶在源视频码率两倍（下限 1.5 Mbps），不超过 `TRANSCODE_KBPS`：1.1 Mbps 的 x265 一集转成 2.2 Mbps，不会硬拉到 4.5。媒体卡片两个数字都显示，比如“1.2 Mbps → 2.2 Mbps”。转码能用显卡就用显卡（NVIDIA、Intel、AMD，启动时先试，试不过用 CPU），媒体卡片写明用的哪个。实测 NVENC 的 CPU 时间是 `libx264` 的三分之一，耗时一半。`VIDEO_ENCODER` 可以手动指定。
 
-The graphics card also decodes the source when it can (NVIDIA's decoder with an NVIDIA card, Windows' D3D11 decoder otherwise, VideoToolbox on a Mac; Linux decodes on the CPU). This matters most for 4K HEVC 10-bit films: in one measurement the CPU time for 20 s of 4K HEVC went from 30 s to 6.7 s. HDR films (HDR10, HLG, Dolby Vision) are converted to normal colours, otherwise they look grey and washed out on an ordinary screen and in the browser: on the graphics card with libplacebo (Vulkan; it also reads Dolby Vision), or on the CPU with zscale when there is no Vulkan card (about 2–3 CPU cores busy for a 1080p picture). With the card doing all of it, a 4K Dolby Vision film was converted at 4× real time using about a fifth of one CPU core. Everything is tried once at start; if the card fails on a real film, that film falls back to the CPU by itself. The media card shows "HDR → normal colours". `HW_DECODE` and `HDR_TONEMAP` turn these off or pick one by hand.
+解码也尽量交给显卡：NVIDIA 卡用自家解码器，其他情况 Windows 用 D3D11、Mac 用 VideoToolbox，Linux 在 CPU 上解。4K HEVC 10-bit 最吃这一套，实测 20 秒片段 CPU 时间从 30 秒降到 6.7 秒。HDR 电影（HDR10、HLG、杜比视界）转成 SDR 色彩，不然在普通屏幕和浏览器里灰蒙蒙发白：显卡上用 libplacebo（Vulkan，杜比视界也读得懂），没 Vulkan 显卡就 CPU 上用 zscale（1080p 约占 2–3 个核心）。全程显卡时，4K 杜比视界以 4 倍实时速度转码，CPU 只占约五分之一个核心。启动时整套先试一遍；真片子上显卡翻车，那部电影自己回退 CPU。媒体卡片显示“HDR → SDR”。`HW_DECODE`、`HDR_TONEMAP` 能关掉或手动选。
 
-## Settings (.env)
+## 设置（.env）
 
-Most of these are on the settings page. `.env` is for developers and for the rest; a variable set there wins over the page.
+大多数设置在设置页面里调。`.env` 给开发者和页面没覆盖的项用，写在 `.env` 里的值压过页面。
 
-| Variable | Default | Description |
+| 变量 | 默认 | 说明 |
 |---|---|---|
-| `PORT` | 8000 | Web server port |
-| `TAILSCALE_SERVE` | 1 | HTTPS link through Tailscale Serve when Tailscale is running, 0 = plain http links |
-| `TAILSCALE_FUNNEL` | 0 | 1 = the HTTPS link through Tailscale Funnel, open to the internet: friends need no Tailscale |
-| `LIBRARY_DIRS` | – | Film folders, separated by `;` (e.g. `D:\Films;E:\Series`): their videos are listed under "Film folder" for the host and trusted friends |
-| `MEDIA_CONTROL` | everyone | `trusted` = only the host and trusted friends open and close films |
-| `BUFFER_WAIT` | wait | `skip` = optional **60 s rule** (let the room move on after 20 s and ignore stalls for 60 s) |
-| `ADDONS_BUILTIN` | 1 | 0 = without the built-in add-ons (Cinemeta, Public Domain Movies), only the ones added by hand |
-| `ADDONS_STREMIO` | 0 | 1 = at start, while no add-on has been added by hand, import the ones installed in Stremio on this computer |
-| `AI_PROVIDER` | deepseek | Subtitle translation: `deepseek`, `claude`, `gemini`, `kimi`, `openai`, `openrouter`, `ollama`, `lmstudio`, `custom`, or a service: `deepl`, `microsoft`, `google`, `libretranslate`, `mymemory` |
-| `AI_API_KEY` | | The provider's key (not needed for Ollama, LM Studio or LibreTranslate on this computer; an optional e-mail address for MyMemory); translation stays off without one |
-| `AI_MODEL` | the provider's | E.g. `deepseek-flash`, `claude-opus-5-5`; for Microsoft, the Azure resource's region |
-| `AI_BASE_URL`, `AI_PROTOCOL` | the provider's | For `custom`: the address and the protocol (`openai`, `anthropic` or one of the services) |
-| `AI_TRANSLATE` | trusted | `everyone` = anyone in the room can start a translation |
-| `STREMIO_DATA_DIR` | – | Where Stremio keeps its data, if not in the usual place (its `Local Storage\leveldb` folder or the folder around it) |
-| `ICE_SERVERS` | – | Comma-separated `stun:` addresses for voice and camera; empty = only the viewers' own addresses (through Tailscale), or Cloudflare's STUN with Funnel |
-| `TORRENT_UPLOAD_LIMIT` | 64 | Torrent upload limit (KB/s), 0 = unlimited |
-| `MAX_COPY_KBPS` | 0 (5500 on Funnel) | Copied files (H.264 / SDR HEVC) above this are converted, 0 = always original |
-| `TRANSCODE_KBPS` | 5000 (4500 on Funnel) | Target bitrate of a converted stream (lower for a light source: twice its video, at least 1500) |
-| `FUNNEL_BUDGET_KBPS` | 6000 on Funnel with "Automatic" quality, else 0 | Funnel only: the relay's total for all friends; a stream gets this split by their number (at least 1500), 0 = no split |
-| `VIDEO_ENCODER` | auto | Encoder used for conversion: `auto` = the graphics card's if one works (`h264_nvenc`, `h264_qsv`, `h264_amf`), else `libx264` |
-| `HW_DECODE` | auto | Decoding the source when converting: `auto` = on the graphics card if it works (`cuda`, `d3d11va`, `videotoolbox`), `off` = on the CPU, or an ffmpeg `-hwaccel` name |
-| `HDR_TONEMAP` | auto | HDR films to normal colours: `auto` = `libplacebo` (graphics card) if it works, else `zscale` (CPU); `off` sends them unconverted |
-| `MAX_HEIGHT` | 1080 | Maximum height when converting |
-| `AUDIO_FILTER` | dynaudnorm | Evens out loud and quiet parts; leave empty to turn off |
-| `OPENSUBTITLES_API_KEY` | – | Get one at [opensubtitles.com/consumers](https://www.opensubtitles.com/consumers) |
-| `OPENSUBTITLES_USERNAME` / `_PASSWORD` | – | A free account allows about 20 subtitle downloads a day |
+| `PORT` | 8000 | Web 服务器端口 |
+| `TAILSCALE_SERVE` | 1 | Tailscale 在运行时走 Serve 的 HTTPS 链接，0 = 普通 http |
+| `TAILSCALE_FUNNEL` | 0 | 1 = 走 Funnel 的 HTTPS 链接，对互联网开放，朋友不用装 Tailscale |
+| `LIBRARY_DIRS` | – | 电影文件夹，`;` 分隔（比如 `D:\Films;E:\Series`），视频列在“电影文件夹”下，主持人和受信任的朋友能看 |
+| `MEDIA_CONTROL` | everyone | `trusted` = 只有主持人和受信任的朋友能打开、关闭电影 |
+| `BUFFER_WAIT` | wait | `skip` = 打开可选的 **60 秒规则**（卡 20 秒房间先走，卡住的人 60 秒内不暂停房间） |
+| `ADDONS_BUILTIN` | 1 | 0 = 不要内置插件（Cinemeta、Public Domain Movies），只用手动加的 |
+| `ADDONS_STREMIO` | 0 | 1 = 启动时若还没手动加过插件，导入本机 Stremio 里装好的 |
+| `AI_PROVIDER` | deepseek | 字幕翻译服务商：`deepseek`、`claude`、`gemini`、`kimi`、`openai`、`openrouter`、`ollama`、`lmstudio`、`custom`，或逐行翻译服务 `deepl`、`microsoft`、`google`、`libretranslate`、`mymemory` |
+| `AI_API_KEY` | | 服务商密钥。本机 Ollama、LM Studio、LibreTranslate 不需要，MyMemory 可填邮箱。没密钥翻译不启用 |
+| `AI_MODEL` | 服务商的 | 比如 `deepseek-flash`、`claude-opus-5-5`；Microsoft 填 Azure 资源所在区域 |
+| `AI_BASE_URL`、`AI_PROTOCOL` | 服务商的 | `custom` 用：接口地址和协议（`openai`、`anthropic` 或某个翻译服务） |
+| `AI_TRANSLATE` | trusted | `everyone` = 房间里任何人都能发起翻译 |
+| `STREMIO_DATA_DIR` | – | Stremio 数据不在常见位置时指这里（它的 `Local Storage\leveldb` 文件夹或上一级） |
+| `ICE_SERVERS` | – | 语音、摄像头用的 `stun:` 地址，逗号分隔。留空：经 Tailscale 只用观看者自己的地址，走 Funnel 用 Cloudflare 的 STUN |
+| `TORRENT_UPLOAD_LIMIT` | 64 | 种子上传上限 KB/s，0 = 不限 |
+| `MAX_COPY_KBPS` | 0（Funnel 上 5500） | 直发文件（H.264 / SDR HEVC）码率超过这个值就转码，0 = 永远原样直发 |
+| `TRANSCODE_KBPS` | 5000（Funnel 上 4500） | 转码目标码率；源更轻时按源视频码率两倍，下限 1500 |
+| `FUNNEL_BUDGET_KBPS` | Funnel 上“自动”画质时 6000，否则 0 | 只对 Funnel：中继总预算，按朋友人数分份，下限 1500；0 = 不分 |
+| `VIDEO_ENCODER` | auto | 转码编码器：`auto` 有显卡用显卡（`h264_nvenc`、`h264_qsv`、`h264_amf`），否则 `libx264` |
+| `HW_DECODE` | auto | 转码时谁解码：`auto` 显卡能用就用（`cuda`、`d3d11va`、`videotoolbox`），`off` 用 CPU，也可填 ffmpeg `-hwaccel` 名字 |
+| `HDR_TONEMAP` | auto | HDR 转 SDR：`auto` 能用 `libplacebo`（显卡）就用，否则 `zscale`（CPU）；`off` 不转、原样发 |
+| `MAX_HEIGHT` | 1080 | 转码最大高度 |
+| `AUDIO_FILTER` | dynaudnorm=f=500:g=15 | 拉平忽大忽小的音量；留空关掉 |
+| `OPENSUBTITLES_API_KEY` | – | 在 [opensubtitles.com/consumers](https://www.opensubtitles.com/consumers) 申请 |
+| `OPENSUBTITLES_USERNAME` / `_PASSWORD` | – | 免费账号每天约 20 次字幕下载 |
 
-Once ffmpeg is more than 10 minutes ahead of playback, the torrent download slows down by itself, so it does not compete with the stream going to your friend on the same connection.
+种子下载会自己让路：ffmpeg 备好的内容超前播放 10 分钟以上，下载降速，不和发给朋友的流抢同一条连接。
 
-## Known limitations
+## 已知限制
 
-- One room, one film. The room is protected by the link key.
-- A Dolby Vision-only film (profile 5, with no HDR10 base) gets the right colours only with libplacebo (a Vulkan graphics card); on the CPU it is sent unconverted. Prefer an HDR10 release then.
-- On iPhone, subtitles do not show in fullscreen (Safari can only make the video itself fullscreen); watch in landscape without fullscreen.
-- DRM platforms (Netflix etc.) are not supported in this mode; a browser extension for them is on the roadmap.
-- Downloaded torrents stay in `data/torrents` until "Clean up" under Settings → Storage (or "Delete the others" under the torrent's download bar).
+- 一个房间，一部电影。房间靠链接密钥保护。
+- 纯杜比视界电影（profile 5，没有 HDR10 基础层）只有 libplacebo（Vulkan 显卡）能转对颜色，CPU 路径不转、原样发。碰上这种片源，优先选 HDR10 版本。
+- iPhone 上全屏不显示字幕，Safari 只能让视频本身全屏。横屏非全屏看。
+- Netflix 这类 DRM 平台不支持，配套浏览器扩展在路线图上。
+- 种子下载留在 `data/torrents`，去设置 → 存储点“清理”，或种子下载条下“删除其他的”，才删。
 
-## Legal note
+## 法律说明
 
-Co-Watch does not provide, host or distribute any content. It is made for your own files or content you have the right to watch and share. Torrent support is for the protocol itself; using torrents for copyrighted content makes your IP address visible in the swarm, and you upload while you watch. Co-Watch speaks the Stremio add-on protocol; the only add-ons it ships with host no content (Cinemeta for catalogs and details, Public Domain Movies for films out of copyright). Which other add-ons you add is your own choice and responsibility. Users are responsible for how they use it.
+Co-Watch 不提供、不托管、不分发任何内容。它是为你自己的文件、或你有权观看和分享的内容做的。支持种子只是支持这个协议；用种子下载有版权的内容，你的 IP 在 swarm 里可见，观看的同时也在上传。Co-Watch 说 Stremio 插件协议，内置的插件都不托管内容（Cinemeta 给目录和详情，Public Domain Movies 给公共领域电影）。你自己加哪些插件，是你的选择，你的责任。怎么用它，用户自己负责。
 
-## Development
+## 开发
 
 ```bash
 pip install -r requirements-dev.txt
@@ -213,22 +213,22 @@ python tests/e2e/hevc_copy.py         # direct HEVC copy and live transcode fall
 python tests/e2e/setup_wizard.py      # the first-run setup wizard and the tour
 ```
 
-Each browser test starts its own server and test video and opens Chromium windows. `two_viewers.py` checks sync, each viewer's own subtitles, that a pointer lands on the same spot of a letterboxed picture on another screen size, poke sounds, the lock screen buttons (Media Session) and keeping the screen on, the pen and clearing, the chat and its links, and a phone (the chat under the film, the drawing toolbar in a row over the short picture, the stage filling the window where fullscreen is missing). GitHub Actions runs `pytest` on Windows and Linux for every push. `voice_camera.py` joins as a friend coming through Tailscale Serve and checks voice, the camera tiles, a third viewer joining from the preview, and connections rebuilding themselves (with Chromium's fake camera, and synthesised speech as the microphone). `film_file.py` opens a video with two sound tracks and two subtitles inside, and checks that the subtitles join both windows' lists, that a shifted copy of one is aligned back onto it for both, that switching the sound reaches both, the storage section of the settings, and the host's torrent buttons. `slow_link.py` throttles one viewer's page below the bitrate of a 5 Mbps film and counts how often the room stops, checks (with the optional 60 s rule enabled) that a viewer the room went on without does not stop it again within a minute, and that no picture goes black. `next_episode.py` opens the first of two episodes in a folder, moves to the second for both windows from the film card and from the card near the end, and opens the first again to check it resumes where it was left. `hevc_copy.py` opens an x265 file in Chrome/Edge (skips if neither is installed), checks direct HEVC copy and seeking, then joins a third Chromium viewer without HEVC support to verify live transcode fallback and returning to copy on seek once they leave. `setup_wizard.py` goes through the setup wizard with a pretend Tailscale (login, then running), saves a subtitle key, and follows the tour after joining.
+每个浏览器测试自带服务器和测试视频，开 Chromium 窗口跑。`two_viewers.py` 验同步、各自的字幕、指针在不同屏幕尺寸下是否落在黑边画面的同一位置、戳一下的声音、锁屏按钮（Media Session）、保持屏幕常亮、画笔与清除、聊天与链接，还有手机布局（聊天在电影下面、矮画面上方一排涂画工具、没全屏时画面区填满窗口）。GitHub Actions 每次推送在 Windows 和 Linux 上跑 `pytest`。`voice_camera.py` 模拟朋友经 Tailscale Serve 加入，验语音、摄像头小窗、第三人从预览加入、连接自愈（Chromium 假摄像头加合成语音当麦克风）。`film_file.py` 打开带两条音轨、两条内嵌字幕的视频，验字幕进两个窗口的列表、平移副本对齐回去、切声音两边都到、设置的存储部分、主持人的种子按钮。`slow_link.py` 把一位观看者限速到 5 Mbps 电影码率以下，数房间停了几次，验 60 秒规则下没被等的人一分钟内不再拖停房间，且画面不变黑。`next_episode.py` 从文件夹两集中打开第一集，经媒体卡片和结尾卡片在两个窗口跳到第二集，再重开第一集验续播位置。`hevc_copy.py` 在 Chrome/Edge 打开 x265 文件（都没装就跳过），验 HEVC 直发和跳转，再加入第三位不支持 HEVC 的 Chromium 观看者，验实时切转码、他离开后跳转切回直发。`setup_wizard.py` 用假 Tailscale（先登录、后运行）走完安装向导，存字幕密钥，加入后跟一遍导览。
 
-In the browser console, `cowatchDebug()` shows the sync values (film time, expected position, drift).
+浏览器控制台里敲 `cowatchDebug()`，能看同步数值：电影时间、预期位置、漂移。
 
-Layout: `server/` (FastAPI: room, sync, media, subtitles, pointers and drawing, voice and camera signalling, add-ons), `torrent-helper/` (Node: magnet → HTTP stream), `web/` (client; hls.js and the QR code generator live in `web/vendor`).
+目录布局：`server/`（FastAPI：房间、同步、媒体、字幕、指针涂画、语音摄像头信令、插件），`torrent-helper/`（Node：磁力链接转 HTTP 流），`web/`（客户端，hls.js 和二维码生成器在 `web/vendor`）。
 
-## Next phases
+## 后续阶段
 
-2. Subtitle automation: language-preference fallback chain, alignment to the film's sound (to another subtitle is done), two-pass LLM translation.
-3. Joining with just a link (DataChannel + TURN), automatic conversion when the bitrate does not fit.
-4. Voice and camera are in; to try with real devices: echo with speakers, phones, two computers over Tailscale.
-5. Two-sided torrent sync and an extension for DRM platforms.
+2. 字幕自动化：语言偏好回退链、对齐到电影声音（对齐到另一条字幕已完成）、两遍 LLM 翻译。
+3. 只用链接加入（DataChannel + TURN），码率不合自动转码。
+4. 语音摄像头已经有了，待真实设备验证：扬声器回声、手机、经 Tailscale 的两台电脑。
+5. 双向种子同步，DRM 平台扩展。
 
-## License
+## 许可证
 
-[GNU AGPL v3.0](LICENSE) or later. In short: you can use, modify and share it; if you offer a modified version to others over a network, you have to share its source code with them too. That is why the app's join screen links to the source code.
+[GNU AGPL v3.0](LICENSE) 或更新版本。说白了：可以用、可以改、可以分享；改过的版本通过网络给别人用，就得把源代码也给人家。应用加入界面链接到源代码，就是这个原因。
 
-`web/vendor/hls.light.min.js`: [hls.js](https://github.com/video-dev/hls.js), Apache-2.0 (`web/vendor/hls.js.LICENSE`).
-`web/vendor/qrcode.js`: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator), MIT (`web/vendor/qrcode.js.LICENSE`).
+`web/vendor/hls.light.min.js`：[hls.js](https://github.com/video-dev/hls.js)，Apache-2.0（`web/vendor/hls.js.LICENSE`）。
+`web/vendor/qrcode.js`：[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator)，MIT（`web/vendor/qrcode.js.LICENSE`）。
