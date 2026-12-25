@@ -112,7 +112,7 @@ Linkteki anahtar odanın şifresidir; ilk açılışta tarayıcıya çerez olara
 14. **Bağlantı koparsa:** sayfa odaya kendiliğinden yeniden bağlanır, bağlantı sadece bir süre sessiz kalsa da (25 sn sunucudan cevap yoksa), ve filmin olduğu yere döner; kopan ses ve kamera bağlantıları (Wi-Fi değişimi, dizüstünün uykuya geçmesi) kendiliğinden yeniden kurulur.
 15. **Kısayollar:** boşluk oynat/durdur, ← → 10 sn, `f` tam ekran, `m` film sesi, `d` kalem, `e` silgi, `c` sohbet, `Ctrl+D` mikrofon, `Ctrl+E` kamera, `Esc` kalemi, sohbeti ya da büyük kamerayı kapat. Videoya tıklamak oynatır ya da durdurur. Dokunmatik ekranda videoya dokunmak sadece kontrolleri gösterir; herkes için durdurmak buton ister. Küçük resme hızlıca iki kez dokunmak, nereye dokunulursa dokunulsun tam ekrana geçer. Tam ekranda sol ya da sağ çeyreğe iki kez dokunmak odayı 10 sn geri ya da ileri sarar, hemen ardından gelen dokunuşlar birikir (20, 30 sn) ve tek bir sarma olur; ortaya iki kez dokunmak küçük resme döner.
 
-Arayüz Türkçe, İngilizce ve Rusça kullanılabiliyor.
+Arayüz Türkçe, İngilizce, Rusça ve Basitleştirilmiş Çince kullanılabiliyor.
 
 ## Hızlı deneme
 

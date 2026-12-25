@@ -157,9 +157,9 @@ def test_stop_ends_the_launcher_without_a_restart():
     assert not launcher.restarting and launcher.server.should_exit
 
 
-def test_the_tray_menu_speaks_the_three_languages():
+def test_the_tray_menu_speaks_the_four_languages():
     import tray
 
     keys = {lang: set(texts) for lang, texts in tray.TEXTS.items()}
-    assert set(keys) == {"tr", "en", "ru"} and keys["tr"] == keys["en"] == keys["ru"]
+    assert set(keys) == {"tr", "en", "ru", "zh"} and keys["tr"] == keys["en"] == keys["ru"] == keys["zh"]
     assert tray.ui_lang() in keys

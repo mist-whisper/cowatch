@@ -112,7 +112,7 @@ The key in the link is the room's password; the browser stores it as a cookie on
 14. **Connection drops:** the page reconnects to the room by itself, also when the link only goes quiet for a while (no answer from the server for 25 s), and comes back to where the film is; voice and camera connections that drop (Wi-Fi change, laptop sleep) are rebuilt by themselves.
 15. **Shortcuts:** space play/pause, ← → 10 s, `f` fullscreen, `m` mute the film, `d` pen, `e` eraser, `c` chat, `Ctrl+D` microphone, `Ctrl+E` camera, `Esc` pen, chat or a large camera off. Clicking the video plays or pauses. On touch screens, tapping the video only shows the controls; pausing for everyone takes the button. A quick double tap on the small picture goes fullscreen, wherever it lands. In fullscreen a double tap on the left or right quarter goes back or on 10 s for the room, and more taps right after add up (20, 30 s) into one seek; a double tap in the middle comes back to the small picture.
 
-The interface is available in Turkish, English and Russian.
+The interface is available in Turkish, English, Russian and Simplified Chinese.
 
 ## Quick test
 
