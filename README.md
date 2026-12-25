@@ -1,6 +1,6 @@
 # Co-Watch
 
-[English](README.en.md) · [Türkçe](README.tr.md) · **简体中文** · [![tests](https://github.com/erkinavcii/CoWatch/actions/workflows/tests.yml/badge.svg)](https://github.com/erkinavcii/CoWatch/actions/workflows/tests.yml)
+**简体中文** · [English](README.en.md) · [Türkçe](README.tr.md) · [![tests](https://github.com/erkinavcii/CoWatch/actions/workflows/tests.yml/badge.svg)](https://github.com/erkinavcii/CoWatch/actions/workflows/tests.yml)
 
 和远方的朋友同一时间看同一部电影，每个人选自己的字幕语言。你可以看中文 + 英文字幕，朋友那边看俄文 + 英文。
 
