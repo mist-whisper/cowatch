@@ -38,16 +38,19 @@ TEXTS = {
            "quit": "Выход", "copied": "Ссылка скопирована; отправьте её другу.",
            "no_link": "Ссылки для друзей пока нет; см. карточку «Поделиться».",
            "failed": "Co-Watch остановился. Подробности: {log}"},
+    "zh": {"open": "打开房间", "copy": "复制朋友链接", "settings": "设置", "quit": "退出",
+           "copied": "链接已复制，发给朋友吧。", "no_link": "朋友链接还没有；看「分享」卡片。",
+           "failed": "Co-Watch 已停止。详情：{log}"},
 }
 
 
 def ui_lang() -> str:
-    """Windows' display language, among the app's three."""
+    """Windows' display language, among the app's four."""
     try:
         primary = ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF
     except (AttributeError, OSError):
         return "en"
-    return {0x1F: "tr", 0x19: "ru"}.get(primary, "en")
+    return {0x1F: "tr", 0x19: "ru", 0x04: "zh"}.get(primary, "en")
 
 
 def prepare() -> Path:
