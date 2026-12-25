@@ -2451,13 +2451,4 @@ const I18N = {
   },
 };
 
-const UI_LANGS = { tr: 'Türkçe', en: 'English', ru: 'Русский', zh: '简体中文' };
-
-function detectUiLang () {
-  const langs = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || 'en'];
-  for (const lang of langs) {
-    const base = String(lang).toLowerCase().split('-')[0];
-    if (I18N[base]) return base;
-  }
-  return 'en';
-}
+const UI_LANGS = { zh: '简体中文', tr: 'Türkçe', en: 'English', ru: 'Русский' };

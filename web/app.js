@@ -1,5 +1,5 @@
 'use strict';
-/* global Hls, I18N, UI_LANGS, detectUiLang, qrcode */
+/* global Hls, I18N, UI_LANGS, qrcode */
 // Co-Watch client. The server owns playback state; this page only sends requests
 // (play/pause/seek/buffering) and keeps its own <video> aligned with the broadcast state.
 // Film time = video.currentTime + media.streamStart. Subtitles are drawn locally.
@@ -87,7 +87,7 @@
   // ---------------------------------------------------------------- preferences
   const PREFS_KEY = 'cowatch.prefs.v1';
   const DEFAULT_PREFS = {
-    name: '', uiLang: detectUiLang(), primaryLang: '', secondaryLang: '',
+    name: '', uiLang: 'zh', primaryLang: '', secondaryLang: '',
     fontSize: 100, bottom: 8, searchLangs: '', volume: 1, muted: false, color: '', sfx: true,
     micDevice: '', duck: true, peerVolume: {}, micHintShown: false, camDevice: '', showSelf: true, showCams: true,
     camCorner: 'tr', camsSmall: false, camBox: null, browseCatalog: '', chatDock: true, eraseWhole: false, screenQuality: 'auto',
