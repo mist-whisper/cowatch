@@ -2818,7 +2818,7 @@
   // positioning, fades, karaoke, embedded fonts. The plain-text layer stays the fallback:
   // no WASM/OffscreenCanvas, a renderer error, or the picture-in-picture window all land
   // back on it, so subtitles never just vanish.
-  const ASSFX = { inst: null, trackId: '', ready: false, failed: new Set(), token: 0 };
+  const ASSFX = { inst: null, trackId: '', ready: false, creating: false, failed: new Set(), token: 0 };
   const assTrack = () => S.tracks.find((tr) => tr.id === S.primary && tr.format === 'ass');
   const assSupported = () => typeof WebAssembly === 'object' && typeof Worker === 'function'
     && typeof OffscreenCanvas === 'function';
@@ -2827,17 +2827,36 @@
     el.assFxField.hidden = !assTrack();
     el.assFx.checked = !!prefs.assFx;
   }
+  // JASSUB calls transferControlToOffscreen on its canvas, which a canvas
+  // allows only once ever. Every new instance therefore gets a fresh canvas
+  // element; reusing the old one (toggle off/on, track switch) throws
+  // InvalidStateError and silently drops back to plain text.
+  function freshAssCanvas () {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'ass-fx';
+    canvas.id = 'assCanvas';
+    canvas.hidden = true;
+    el.assCanvas.replaceWith(canvas);
+    el.assCanvas = canvas;
+    return canvas;
+  }
   async function syncAssFx () {
     renderAssFxField();
     const track = assTrack();
     const want = !!(track && prefs.assFx && assSupported() && !ASSFX.failed.has(track.id));
+    // A creation for this track is already in flight (awaiting the import or
+    // the wasm fetch, so ASSFX.inst is still empty): do not start a second.
+    if (want && ASSFX.creating && ASSFX.trackId === track.id) return;
     if (!want || ASSFX.trackId !== track.id) {
+      ASSFX.token++; // cancel any in-flight creation
+      ASSFX.creating = false;
       if (ASSFX.inst) { const old = ASSFX.inst; ASSFX.inst = null; ASSFX.ready = false; old.destroy().catch(() => {}); }
       ASSFX.trackId = '';
       el.assCanvas.hidden = true;
     }
-    if (!want || ASSFX.inst) return;
+    if (!want || ASSFX.inst || ASSFX.creating) return;
     const token = ++ASSFX.token;
+    ASSFX.creating = true;
     ASSFX.trackId = track.id;
     try {
       const { default: JASSUB } = await import('./vendor/jassub/jassub.js');
@@ -2855,16 +2874,31 @@
         const fontBytes = Uint8Array.from(atob(font64.replace(/\s/g, '')), (c) => c.charCodeAt(0));
         ASSFX.defaultFontUrl = URL.createObjectURL(new Blob([fontBytes], { type: 'font/woff2' }));
       }
+      // Host-supplied fallback fonts (DATA_DIR/fonts, e.g. 方正黑体_GBK): the
+      // renderer cannot see system fonts, so without these any family the
+      // subtitle names but does not embed renders as tofu boxes. Embedded
+      // track fonts still win; local fonts are the fallback layer.
+      if (!ASSFX.localFonts) {
+        try { ASSFX.localFonts = (await api('/api/fonts')).fonts || []; }
+        catch (err) { ASSFX.localFonts = []; }
+      }
       if (token !== ASSFX.token) return;
+      const availableFonts = { 'liberation sans': ASSFX.defaultFontUrl };
+      let defaultFont = 'liberation sans';
+      for (const font of ASSFX.localFonts) {
+        availableFonts[font.family] = `/api/fonts/${encodeURIComponent(font.name)}`;
+        if (font.default) defaultFont = font.family;
+      }
       const inst = new JASSUB({
-        canvas: el.assCanvas,
+        canvas: freshAssCanvas(),
         subUrl: `/api/subtitles/${track.id}.ass`,
         workerUrl: `${base}worker.js`,
         wasmUrl: ASSFX.wasmUrl,
         modernWasmUrl: ASSFX.wasmUrl,
         wasmWorkerUrl: `${base}jassub-worker.js`,
         modernWasmWorkerUrl: `${base}jassub-worker.js`,
-        availableFonts: { 'liberation sans': ASSFX.defaultFontUrl },
+        availableFonts,
+        defaultFont,
         fonts: (track.fonts || []).map((name) => `/api/subtitles/${track.id}/fonts/${encodeURIComponent(name)}`),
         queryFonts: false,
       });
@@ -2872,18 +2906,26 @@
       await inst.ready;
       if (token !== ASSFX.token) { inst.destroy().catch(() => {}); return; }
       ASSFX.ready = true;
+      ASSFX.lastRender = '';
       el.assCanvas.hidden = false;
     } catch (err) {
+      // A stale creation failing must not tear down the instance that
+      // replaced it; only the current token may touch shared state.
+      if (token !== ASSFX.token) return;
       console.warn('ASS effects unavailable, plain text instead', err);
       ASSFX.failed.add(track.id);
       if (ASSFX.inst) ASSFX.inst.destroy().catch(() => {});
       ASSFX.inst = null; ASSFX.ready = false; ASSFX.trackId = '';
       el.assCanvas.hidden = true;
+    } finally {
+      if (token === ASSFX.token) ASSFX.creating = false;
     }
   }
   el.assFx.addEventListener('change', () => {
     prefs.assFx = el.assFx.checked;
     savePrefs();
+    // Turning it back on by hand is a retry: forget past failures.
+    if (prefs.assFx) ASSFX.failed.clear();
     syncAssFx();
   });
   function drawAssFx (g, film) {
@@ -2893,12 +2935,20 @@
     el.assCanvas.style.top = `${g.oy}px`;
     el.assCanvas.style.width = `${g.w}px`;
     el.assCanvas.style.height = `${g.h}px`;
-    ASSFX.inst.manualRender({
-      expectedDisplayTime: performance.now(),
-      width: video.videoWidth || Math.round(g.w),
-      height: video.videoHeight || Math.round(g.h),
-      mediaTime: Math.max(0, subTime(S.primary, film)),
-    }).catch(() => {});
+    const mediaTime = Math.max(0, subTime(S.primary, film));
+    const width = video.videoWidth || Math.round(g.w);
+    const height = video.videoHeight || Math.round(g.h);
+    // Paused (or otherwise not advancing) with the same frame size: the
+    // picture cannot change, so skip the WASM render instead of burning
+    // 60 fps on a still subtitle.
+    const frameKey = `${mediaTime}|${width}x${height}`;
+    if (frameKey !== ASSFX.lastRender) {
+      ASSFX.lastRender = frameKey;
+      ASSFX.inst.manualRender({
+        expectedDisplayTime: performance.now(),
+        width, height, mediaTime,
+      }).catch(() => {});
+    }
     return true;
   }
 
