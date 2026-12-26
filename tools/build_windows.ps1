@@ -28,8 +28,8 @@ $root = Split-Path $PSScriptRoot -Parent
 # The app shows its version and compares it with GitHub's latest release (server/updates.py): an
 # installer named 0.3.0 with 0.2.0 inside would keep telling its host that 0.3.0 is out.
 $versionFile = Join-Path $root "server\version.py"
-$m = [regex]::Match([IO.File]::ReadAllText($versionFile), '(?m)^VERSION\s*=\s*"(\d+\.\d+\.\d+)"')
-if (-not $m.Success) { throw "no VERSION = ""x.y.z"" line in $versionFile" }
+$m = [regex]::Match([IO.File]::ReadAllText($versionFile), '(?m)^VERSION\s*=\s*"(\d+\.\d+\.\d+(?:-zh\.\d+)?)"')
+if (-not $m.Success) { throw "no VERSION = ""x.y.z"" (or ""x.y.z-zh.N"") line in $versionFile" }
 $ownVersion = $m.Groups[1].Value
 if (-not $Version) { $Version = $ownVersion }
 $Version = $Version.TrimStart("v")
