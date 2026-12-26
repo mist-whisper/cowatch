@@ -369,8 +369,7 @@ begin
   Lab.Parent := CleanupPage.Surface;
   Lab.Left := 0; Lab.Top := Y;
   Lab.Width := CleanupPage.SurfaceWidth; Lab.AutoSize := False;
-  Lab.Caption := FmtMessage(CustomMessage('VersionLabel'),
-    [InstalledVersion, SetupSetting('AppVersion')]);
+  Lab.Caption := FmtMessage(CustomMessage('VersionLabel'), [InstalledVersion, SetupSetting('AppVersion')]);
   Y := Y + ScaleY(24);
   Lab := TNewStaticText.Create(CleanupPage);
   Lab.Parent := CleanupPage.Surface;
