@@ -9,5 +9,6 @@ os.environ["COWATCH_DOTENV"] = ""  # this computer's .env (Funnel, encoder...) s
 os.environ["ADDONS_BUILTIN"] = "0"  # no requests to Stremio's add-ons from the tests
 os.environ["UPDATE_CHECK"] = "0"  # nor to GitHub's releases (test_updates.py fakes them)
 os.environ.setdefault("ACCESS_KEY", "test-key")
+os.environ["JOIN_APPROVAL"] = "off"  # the gate defaults to approval on; test_gate.py turns it on
 os.environ["OPENSUBTITLES_API_KEY"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

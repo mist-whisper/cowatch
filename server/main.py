@@ -45,6 +45,7 @@ from .oshash import CHUNK, hash_file, hash_from_chunks
 from .presence import (ANIMALS, PALETTE, POKE_INTERVAL_S, chat_text, erase_message, hevc_caps, netstat_values,
                        no_hevc, pick_color, playback_report, point, stroke_message)
 from .presence import REPAIR_INTERVAL_S, LumaTrack, black_viewers, describe_luma, luma_sample, number
+from .gate import EMPTY_DISSOLVE_S, IP_SESSION_LIMIT, TTL_SECONDS, Gate
 from .room import Client, Room, now_ms
 from .signaling import ice_servers, rtc_data
 from .subtitles import (
@@ -68,7 +69,9 @@ PLAYBACK_LOG_MAX = 1_000_000
 
 COOKIE = "cw_key"
 VIEWER_COOKIE = "cw_viewer"  # one per browser, so the host's trust survives a reconnect
+PASS_COOKIE = "cw_pass"  # the gate's pass, issued when the host lets a guest in (gate.py)
 KICKED_CLOSE = 4003  # the host removed this viewer: the page does not reconnect by itself
+REPLACED_CLOSE = 4004  # the same browser opened the room again: this page steps aside
 DEAD_CLOSE = 4000  # a send to this viewer failed or timed out: the page reconnects
 LANG_RE = re.compile(r"^[a-z]{2,3}(-[a-z]{2,4})?$")
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
@@ -115,6 +118,7 @@ def local_path(text: Optional[str]) -> Path:
 class Controller:
     def __init__(self) -> None:
         self.room = Room()
+        self.gate = Gate(cfg.data_dir, cfg.access_key)
         self.helper = TorrentHelper(cfg.helper_url)
         self.store = SubtitleStore(cfg.subs_dir)
         self.os = OpenSubtitlesClient(cfg.os_api_key, cfg.os_user_agent, cfg.os_username, cfg.os_password)
@@ -223,6 +227,56 @@ class Controller:
         self._relays.add(task)
         task.add_done_callback(self._relays.discard)
 
+
+    # ---- the gate (gate.py): approval, capacity, dissolving -------------------------
+    def gate_msg(self) -> dict:
+        return {"type": "gate", "waiting": self.gate.waiting_list(),
+                "locked": self.room.playback_locked}
+
+    async def broadcast_gate(self) -> None:
+        """The waiting list goes to whoever may answer it: the host and co-hosts."""
+        msg = self.gate_msg()
+        for target in self.room.approvers():
+            self._relay_to(target, msg)
+
+    def room_full(self, viewer: str = "") -> bool:
+        others = [c for c in self.room.clients.values() if c.viewer != viewer]
+        return len(others) >= self.gate.max_members
+
+    async def dissolve(self, why: str) -> None:
+        """The room ends: a new key (old links and passes die), no waiting list, no
+        stream. The film's position is kept, so the next room resumes where it left."""
+        log.info("room dissolved (%s)", why)
+        self.note_position(flush=True)
+        self.gate.data_dir = cfg.data_dir
+        self.gate.rotate_key()
+        self.gate.empty_since = None
+        self.room.playback_locked = False
+        for client in list(self.room.clients.values()):
+            if not client.host:
+                await self.kick(client)
+        if self.session is not None:
+            await self.close_media()
+
+    async def gate_tick(self) -> None:
+        """Once a second from the watchdog: an expired short room, an empty room."""
+        if self.gate.expired():
+            await self.dissolve("link expired")
+            if self.gate.room_type == "short" and self.gate.ttl != "session":
+                self.gate._arm_expiry()
+                self.gate.save()
+            return
+        gate = self.gate
+        if not gate.auto_dissolve or self.room.clients:
+            gate.empty_since = None
+            return
+        if gate.empty_since is None:
+            gate.empty_since = time.monotonic()
+        elif time.monotonic() - gate.empty_since >= EMPTY_DISSOLVE_S:
+            await self.dissolve("empty")
+            if gate.room_type == "short" and gate.ttl == "session":
+                pass  # the session is over; the next link is the new key's
+
     async def leave(self, client: Client) -> None:
         """A viewer goes: the connection closed, or the host removed them. Twice is harmless."""
         if client.id not in self.room.clients:
@@ -236,6 +290,9 @@ class Controller:
             await self.set_screen(None)
         elif self.room.share_asks.pop(client.id, None) is not None:
             await self.room.broadcast(self.room.screen_msg())
+        if not self.room.clients:
+            self.gate.empty_since = time.monotonic()  # the dissolve clock starts (gate.py)
+        await self.broadcast_gate()  # a seat may have freed for someone waiting
 
     def drop_dead(self, client: Client) -> None:
         """A send to this viewer failed or took longer than `room.SEND_TIMEOUT_S`: it would
@@ -256,7 +313,11 @@ class Controller:
         self._relays.add(task)
         task.add_done_callback(self._relays.discard)
 
-    async def kick(self, target: Client) -> None:
+    async def kick(self, target: Client, ban: bool = False) -> None:
+        if ban:
+            self.gate.ban(target.viewer, target.name)
+        else:
+            self.gate.revoke_passes(target.viewer)  # back in only through the gate again
         """The host removes someone, usually a ghost: a page left open on a phone, or a join
         that never finished while the server was slow. They go from the room at once; the page,
         if it is still there, is told so and does not reconnect by itself."""
@@ -283,7 +344,8 @@ class Controller:
 
     @staticmethod
     def _set_av(client: Client, msg: dict) -> bool:
-        mic, cam = bool(msg.get("mic")), bool(msg.get("cam"))
+        mic = bool(msg.get("mic")) and not client.force_mic_off
+        cam = bool(msg.get("cam")) and not client.force_cam_off
         changed = (mic, cam) != (client.mic, client.cam)
         client.mic, client.cam = mic, cam
         return changed
@@ -451,7 +513,42 @@ class Controller:
         elif kind == "kick" and client.host:
             target = self.room.clients.get(str(msg.get("to", "")))
             if target is not None and not target.host:
-                await self.kick(target)
+                await self.kick(target, ban=bool(msg.get("ban")))
+        elif kind == "gate_answer" and self.room.is_trusted(client):
+            # The host or a co-host answers the waiting list. Approving issues the pass;
+            # the guest's page polls and comes in by itself. Over capacity is allowed:
+            # the answerer can see the room and decides.
+            viewer = str(msg.get("viewer", ""))
+            entry = self.gate.waiting.get(viewer)
+            if entry is not None:
+                if msg.get("allow"):
+                    self.gate.approve(viewer, over_capacity=ctl.room_full(viewer))
+                else:
+                    self.gate.deny(viewer)
+                await self.broadcast_gate()
+        elif kind == "playback_lock" and client.host:
+            self.room.playback_locked = bool(msg.get("value"))
+            await self.broadcast_state()
+            await self.broadcast_gate()
+        elif kind == "force_av" and client.host:
+            # Force a member's mic/camera off (or lift it). The state is the server's:
+            # the member cannot undo it, only the host can.
+            targets = list(self.room.clients.values()) if msg.get("all") else [
+                self.room.clients.get(str(msg.get("to", "")))]
+            for target in targets:
+                if target is None or target.host:
+                    continue
+                if "mic" in msg:
+                    target.force_mic_off = bool(msg["mic"])
+                    if target.force_mic_off:
+                        target.mic = False
+                if "cam" in msg:
+                    target.force_cam_off = bool(msg["cam"])
+                    if target.force_cam_off:
+                        target.cam = False
+                self._relay_to(target, {"type": "force_av", "mic": target.force_mic_off,
+                                        "cam": target.force_cam_off})
+            await self.room.broadcast(self.room.members_msg())
         elif kind == "hello":
             client.name = clean_name(msg.get("name"))
             client.joined = True
@@ -463,6 +560,10 @@ class Controller:
             if "hevc" in msg:
                 self.log_hevc(client)
             await self.room.broadcast(self.room.members_msg())
+            if not client.host:
+                for target in self.room.approvers(exclude=client):
+                    if target.host:
+                        self._relay_to(target, {"type": "joined_notice", "name": client.name})
             await self.check_remote()
             await self.check_codecs(who=client)
         elif kind == "netstat":
@@ -486,6 +587,8 @@ class Controller:
                 await self.broadcast_state()
                 await self.room.broadcast(self.room.members_msg())
         elif kind in ("play", "pause", "seek") and self.ready:
+            if self.room.playback_locked and not self.room.is_trusted(client):
+                return  # the host locked the controls
             if kind == "play":
                 if self.room.current_position() >= self.session.duration - 1.0:
                     await self.seek(0.0)  # play again from the start
@@ -1189,6 +1292,10 @@ class Controller:
         (`buffer_wait == "skip"`), a client stuck buffering for too long no longer holds the room."""
         while True:
             await asyncio.sleep(1)
+            try:
+                await self.gate_tick()
+            except Exception:
+                log.exception("gate tick")
             expired = self.room.expired_share_asks()
             if expired:
                 for client_id in expired:
@@ -1278,11 +1385,44 @@ update_check = updates.UpdateCheck(cfg.update_url)  # a newer release: the host'
 
 
 def _key_ok(value: Optional[str]) -> bool:
-    return bool(value) and secrets.compare_digest(value.encode(), cfg.access_key.encode())
+    return ctl.gate.key_ok(value)
+
+
+def key_authorized(conn) -> bool:
+    """The invite link itself is valid (the gate's approval is a separate question)."""
+    return _key_ok(conn.cookies.get(COOKIE)) or _key_ok(conn.query_params.get("k"))
+
+
+def client_ip(conn) -> str:
+    """Where a guest really connects from. Serve/Funnel proxy from loopback and add
+    X-Forwarded-For; a plain loopback address tells guests apart from nobody, so it
+    counts as unknown and the per-address limit simply does not apply."""
+    forwarded = conn.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    host = conn.client.host if conn.client else ""
+    return "" if host in LOCAL_HOSTS else host
 
 
 def authorized(conn) -> bool:
-    return _key_ok(conn.cookies.get(COOKIE)) or _key_ok(conn.query_params.get("k"))
+    """May use the room: the film, subtitles, fonts, chat, the websocket. The host at
+    this computer always may (loopback plus a local Host header is the identity, and
+    the key may have just rotated under their open page). A guest needs the link, no
+    ban, a seat, and — when approval is on — the pass the host issued."""
+    if is_local(conn):
+        return True
+    if not key_authorized(conn):
+        return False
+    viewer = conn.cookies.get(VIEWER_COOKIE, "")
+    if ctl.gate.is_banned(viewer):
+        return False
+    if ctl.room.is_cohost(viewer):
+        return True
+    if ctl.room_full(viewer):
+        return False
+    if not ctl.gate.approval:
+        return True
+    return ctl.gate.pass_ok(conn.cookies.get(PASS_COOKIE), viewer)
 
 
 def host_name(value: str) -> str:
@@ -1311,6 +1451,8 @@ def is_trusted(request: HTTPConnection) -> bool:
 
 def can_change_media(request: HTTPConnection) -> bool:
     """Opening and closing films: everyone by default, MEDIA_CONTROL=trusted keeps it to the trusted."""
+    if ctl.room.playback_locked and not is_trusted(request):
+        return False
     return cfg.media_control != "trusted" or is_trusted(request)
 
 
@@ -1380,6 +1522,10 @@ app = FastAPI(title="Co-Watch", lifespan=lifespan, docs_url=None, redoc_url=None
 @app.middleware("http")
 async def require_key(request: Request, call_next):
     path = request.url.path
+    if path == "/api/speedtest" and key_authorized(request):
+        return await call_next(request)  # the host measuring their own link: the key is enough
+    if path.startswith("/api/gate/"):
+        return await call_next(request)  # the gate's own door: it checks the key itself
     if (path.startswith("/api/") or path.startswith("/hls/")) and not authorized(request):
         return JSONResponse({"detail": "unauthorized"}, status_code=401)
     return await call_next(request)
@@ -1403,7 +1549,7 @@ async def index(request: Request):
         response = RedirectResponse("/", status_code=303)
         response.set_cookie(COOKIE, key, max_age=60 * 60 * 24 * 30, httponly=True, samesite="lax")
         return with_viewer(request, response)
-    if not authorized(request):
+    if not (is_local(request) or key_authorized(request)):
         return HTMLResponse(UNAUTHORIZED_PAGE, status_code=401)
     return with_viewer(request, FileResponse(cfg.web_dir / "index.html", headers={"Cache-Control": "no-cache"}))
 
@@ -1651,6 +1797,115 @@ async def api_library(request: Request):
     return {"dirs": [d.name or str(d) for d in cfg.library_dirs], "files": files}
 
 
+
+# ---- the gate: joining, approval, room type (gate.py) ---------------------------------------
+class GateJoinBody(BaseModel):
+    name: str = Field("", max_length=24)
+
+
+class GateBody(BaseModel):
+    roomType: Literal["long", "short"] = "long"
+    ttl: Literal["1h", "6h", "24h", "session"] = "6h"
+    approval: bool = True
+    autoDissolve: bool = True
+    maxMembers: int = Field(8, ge=1, le=100)
+
+
+def _gate_state(request: Request, viewer: str, name: str = "", ask: bool = False) -> tuple[dict, Optional[str]]:
+    """Where this browser stands at the door. Returns (state, pass token to set)."""
+    gate = ctl.gate
+    if is_local(request):
+        return {"state": "host"}, None
+    if not key_authorized(request):
+        return {"state": "invalid"}, None
+    if gate.is_banned(viewer):
+        return {"state": "denied"}, None  # no detail: the same word as a refusal
+    if ctl.room.is_cohost(viewer):
+        return {"state": "approved"}, None
+    if gate.pass_ok(request.cookies.get(PASS_COOKIE), viewer) and not ctl.room_full(viewer):
+        return {"state": "approved"}, None
+    if viewer in gate.pending and (gate.pending[viewer] or not ctl.room_full(viewer)):
+        return {"state": "approved"}, gate.issue_pass(viewer)
+    cooldown = gate.denied_for(viewer)
+    if cooldown:
+        return {"state": "denied", "retryS": cooldown}, None
+    full = ctl.room_full(viewer)
+    if not gate.approval and not full:
+        return {"state": "approved"}, gate.issue_pass(viewer)
+    if not ask:
+        entry = gate.waiting.get(viewer)
+        if entry is None:
+            return {"state": "needs_name", "full": full}, None
+        return {"state": "waiting", "reason": entry["reason"],
+                "waitedS": int(time.time() - entry["since"])}, None
+    entry = gate.ask(viewer, clean_name(name), "full" if full else "approval", client_ip(request))
+    return {"state": "waiting", "reason": entry["reason"],
+            "waitedS": int(time.time() - entry["since"])}, None
+
+
+def _gate_response(request: Request, name: str = "", ask: bool = False) -> JSONResponse:
+    viewer = request.cookies.get(VIEWER_COOKIE) or secrets.token_urlsafe(12)
+    state, token = _gate_state(request, viewer, name, ask)
+    response = JSONResponse(state)
+    if not request.cookies.get(VIEWER_COOKIE):
+        response.set_cookie(VIEWER_COOKIE, viewer,
+                            max_age=60 * 60 * 24 * 365, httponly=True, samesite="lax")
+    if token:
+        response.set_cookie(PASS_COOKIE, token, max_age=60 * 60 * 24 * 30,
+                            httponly=True, samesite="lax")
+    return response
+
+
+@app.get("/api/gate/state")
+async def api_gate_state(request: Request):
+    return _gate_response(request)
+
+
+@app.post("/api/gate/join")
+async def api_gate_join(body: GateJoinBody, request: Request):
+    before = set(ctl.gate.waiting)
+    response = _gate_response(request, body.name, ask=True)
+    if set(ctl.gate.waiting) - before:
+        await ctl.broadcast_gate()  # someone new is at the door
+    return response
+
+
+@app.get("/api/gate")
+async def api_gate(request: Request):
+    require_local(request)
+    return ctl.gate.public()
+
+
+@app.post("/api/gate")
+async def api_gate_save(body: GateBody, request: Request):
+    require_local(request)
+    ctl.gate.configure(body.roomType, body.ttl, body.approval, body.autoDissolve, body.maxMembers)
+    await ctl.broadcast_gate()
+    return ctl.gate.public()
+
+
+@app.post("/api/gate/renew")
+async def api_gate_renew(request: Request):
+    require_local(request)
+    ctl.gate.renew()
+    return ctl.gate.public()
+
+
+@app.post("/api/gate/revoke")
+async def api_gate_revoke(request: Request):
+    """End the link now: a new key, everyone but the host out, the stream stopped."""
+    require_local(request)
+    await ctl.dissolve("host revoked the link")
+    return ctl.gate.public()
+
+
+@app.delete("/api/gate/bans/{viewer}")
+async def api_gate_unban(viewer: str, request: Request):
+    require_local(request)
+    if not ctl.gate.unban(viewer):
+        raise HTTPException(404, detail="unknown_ban")
+    return ctl.gate.public()
+
 # ---- settings, sharing and Tailscale: the host only ----------------------------------------------
 class SettingsBody(BaseModel):
     connection: Literal[CHOICES["connection"]]
@@ -1702,6 +1957,15 @@ def local_link(port: int, key: str) -> str:
     return f"http://localhost:{port}/?k={key}"
 
 
+def friend_link() -> Optional[str]:
+    """The launcher's link with the live key: rotating the key must not leave the
+    share card showing a dead link."""
+    link = launcher.friend_link if launcher is not None else None
+    if not link:
+        return None
+    return re.sub(r"([?&]k=)[^&]*", r"\g<1>" + ctl.gate.current_key, link)
+
+
 def restart_soon() -> bool:
     """Restarts after the answer has gone out. False when not started by run.py."""
     if launcher is None:
@@ -1731,6 +1995,7 @@ async def api_settings(request: Request):
             "aiModel": cfg.ai_model, "aiTranslate": cfg.ai_translate, "aiEnabled": cfg.ai_enabled,
         },
         "keyLocked": "ACCESS_KEY" in os.environ,
+        "gate": ctl.gate.public(),
         "canRestart": launcher is not None,
         "mediaOpen": ctl.session is not None,
         "version": VERSION,
@@ -1763,7 +2028,7 @@ async def api_settings_save(body: SettingsBody, request: Request):
         values.setdefault(key, value)
     save_saved(cfg.data_dir, values)
     port = cfg.port if "port" in locked_settings() else values["port"]
-    return {"restart": restart_soon(), "localLink": local_link(port, cfg.access_key)}
+    return {"restart": restart_soon(), "localLink": local_link(port, ctl.gate.current_key)}
 
 
 def ai_model_from(body: AiBody):
@@ -1800,8 +2065,8 @@ async def api_settings_new_key(request: Request):
     require_local(request)
     if "ACCESS_KEY" in os.environ:
         raise HTTPException(409, detail="key_locked")
-    key = new_access_key(cfg.data_dir)
-    return {"restart": restart_soon(), "localLink": local_link(cfg.port, key)}
+    await ctl.dissolve("host made a new key")
+    return {"restart": False, "localLink": local_link(cfg.port, ctl.gate.current_key)}
 
 
 @app.post("/api/settings/pick-folder")
@@ -1821,8 +2086,8 @@ async def api_share(request: Request):
     share = launcher.share_state() if launcher is not None else {"state": "unknown"}
     return {
         "connection": cfg.connection,
-        "localLink": local_link(cfg.port, cfg.access_key),
-        "friendLink": launcher.friend_link if launcher is not None else None,
+        "localLink": local_link(cfg.port, ctl.gate.current_key),
+        "friendLink": friend_link(),
         "share": share,
         "tailscale": await asyncio.to_thread(tailscale.status, tailscale.exe(cfg.tailscale_exe))
         if cfg.connection != "http" else None,
@@ -1849,8 +2114,8 @@ async def api_setup(request: Request):
         "tailscaleExe": tailscale.exe(cfg.tailscale_exe),
         "downloadUrl": tailscale.download_url(),
         "share": launcher.share_state() if launcher is not None else {"state": "unknown"},
-        "friendLink": launcher.friend_link if launcher is not None else None,
-        "localLink": local_link(cfg.port, cfg.access_key),
+        "friendLink": friend_link(),
+        "localLink": local_link(cfg.port, ctl.gate.current_key),
         # what was saved, even before the restart that puts it to use
         "os": {"apiKey": saved["osApiKey"] or cfg.os_api_key, "username": saved["osUsername"] or cfg.os_username,
                "hasPassword": bool(saved["osPassword"] or cfg.os_password)},
@@ -1907,14 +2172,14 @@ async def api_speedtest_run(request: Request):
     """The host measures the friends' link: only with Funnel, where it goes through Tailscale's
     relay as it does for every friend (with Serve each friend has a path of their own)."""
     require_local(request)
-    link = launcher.friend_link if launcher is not None else None
+    link = friend_link()
     if cfg.connection != "funnel" or not link or not link.startswith("https://"):
         raise HTTPException(409, detail="speedtest_no_funnel")
     if netpanel.speedtest.measuring:
         raise HTTPException(429, detail="speedtest_busy")
     netpanel.speedtest.measuring = True
     try:
-        return await netpanel.measure(link, cfg.access_key, netpanel.SPEEDTEST_DEFAULT_BYTES)
+        return await netpanel.measure(link, ctl.gate.current_key, netpanel.SPEEDTEST_DEFAULT_BYTES)
     except httpx.HTTPError as exc:
         log.warning("speed test failed: %s", exc)
         raise HTTPException(502, detail="speedtest_failed") from None
@@ -2229,10 +2494,30 @@ async def ws_endpoint(ws: WebSocket):
     if not authorized(ws):
         await ws.close(code=4401)
         return
+    viewer = ws.cookies.get(VIEWER_COOKIE, "")
+    ip = client_ip(ws)
+    if ip and not is_local(ws):
+        same_ip = [c for c in ctl.room.clients.values() if c.ip == ip and c.viewer != viewer]
+        if len(same_ip) >= IP_SESSION_LIMIT:
+            await ws.close(code=4429)  # too many sessions from this address
+            return
     await ws.accept()
-    client = ctl.room.add(ws, ws.cookies.get(VIEWER_COOKIE, ""), is_local(ws))
+    # One session per browser: a newer page replaces the older one, which steps aside
+    # instead of reconnecting and fighting it.
+    for old_client in list(ctl.room.clients.values()):
+        if viewer and old_client.viewer == viewer:
+            await ctl.leave(old_client)
+            old_client.alive = False
+            try:
+                await asyncio.wait_for(old_client.ws.close(code=REPLACED_CLOSE), timeout=5)
+            except Exception:
+                pass
+    client = ctl.room.add(ws, viewer, is_local(ws), ip)
+    ctl.gate.empty_since = None
     client.on_dead = lambda: ctl.drop_dead(client)
     await client.send(ctl.welcome(client))
+    if ctl.room.is_trusted(client):
+        await client.send(ctl.gate_msg())
     await ctl.room.broadcast(ctl.room.members_msg())
     try:
         while True:

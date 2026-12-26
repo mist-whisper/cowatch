@@ -43,11 +43,14 @@ def now_ms() -> float:
 
 
 class Client:
-    def __init__(self, ws: Optional[WebSocket], viewer: str = "", host: bool = False):
+    def __init__(self, ws: Optional[WebSocket], viewer: str = "", host: bool = False, ip: str = ""):
         self.id = uuid.uuid4().hex[:8]
         self.ws = ws
         self.viewer = viewer  # this browser's cookie: unlike `id`, it survives reconnecting
         self.host = host  # the host at this computer (`main.is_local`)
+        self.ip = ip  # where they connect from, for the per-address session limit
+        self.force_mic_off = False  # the host muted them: only the host lifts it
+        self.force_cam_off = False
         self.name = "?"
         self.color = ""
         self.animal = "ball"
@@ -123,6 +126,7 @@ class Room:
         self.loading = False  # server is restarting the stream
         self.paused_by: Optional[dict] = None  # {id, name} of who paused, for "Masha paused"
         self.seq = 0
+        self.playback_locked = False  # the host locked the controls: trusted hands only
 
     # ---- time -------------------------------------------------------------
     def waiting(self) -> list[str]:
@@ -197,8 +201,8 @@ class Room:
     def is_cohost(self, viewer: str) -> bool:
         return bool(viewer) and viewer in self.cohosts
 
-    def add(self, ws: Optional[WebSocket], viewer: str = "", host: bool = False) -> Client:
-        client = Client(ws, viewer, host)
+    def add(self, ws: Optional[WebSocket], viewer: str = "", host: bool = False, ip: str = "") -> Client:
+        client = Client(ws, viewer, host, ip)
         self.clients[client.id] = client
         return client
 
@@ -248,6 +252,7 @@ class Room:
             "loading": self.loading,
             "waiting": self.waiting(),
             "pausedBy": None if self.playing else self.paused_by,
+            "locked": self.playback_locked,
             "seq": self.seq,
         }
 
@@ -257,7 +262,8 @@ class Room:
             "members": [
                 {"id": c.id, "name": c.name, "color": c.color, "buffering": c.buffering,
                  "joined": c.joined, "mic": c.mic, "cam": c.cam, "animal": c.animal,
-                 "host": c.host, "cohost": self.is_cohost(c.viewer), "net": c.net}
+                 "host": c.host, "cohost": self.is_cohost(c.viewer), "net": c.net,
+                 "forceMicOff": c.force_mic_off, "forceCamOff": c.force_cam_off}
                 for c in self.clients.values()
             ],
         }

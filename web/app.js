@@ -15,7 +15,7 @@
     pathForm: $('#pathForm'), pathInput: $('#pathInput'), hostHint: $('#hostHint'),
     libraryBox: $('#libraryBox'), libraryHint: $('#libraryHint'), libraryFilter: $('#libraryFilter'),
     libraryList: $('#libraryList'), peerGrant: $('#peerGrant'), peerGrantHint: $('#peerGrantHint'), peerKick: $('#peerKick'), joinNotice: $('#joinNotice'),
-    screenVideo: $('#screenVideo'), screenTag: $('#screenTag'), shareAsks: $('#shareAsks'), screenBtn: $('#screenBtn'),
+    screenVideo: $('#screenVideo'), screenTag: $('#screenTag'), shareAsks: $('#shareAsks'), gateAsks: $('#gateAsks'), gateNotice: $('#gateNotice'), lockBtn: $('#lockBtn'), peerKickBan: $('#peerKickBan'), peerForceMic: $('#peerForceMic'), peerForceCam: $('#peerForceCam'), screenBtn: $('#screenBtn'),
     screenGroup: $('#screenGroup'), screenMenuBtn: $('#screenMenuBtn'), screenMenu: $('#screenMenu'), screenQuality: $('#screenQuality'),
     screenQualityHint: $('#screenQualityHint'), screenStats: $('#screenStats'),
     peerStopShare: $('#peerStopShare'), mediaLockHint: $('#mediaLockHint'),
@@ -59,7 +59,7 @@
     settingsWarn: $('#settingsWarn'), qualityMbps: $('#qualityMbps'), dirList: $('#dirList'), dirInput: $('#dirInput'),
     dirPick: $('#dirPick'), dirAdd: $('#dirAdd'), osApiKey: $('#osApiKey'), osUsername: $('#osUsername'),
     osPassword: $('#osPassword'), port: $('#port'), torrentUploadLimit: $('#torrentUploadLimit'),
-    iceServers: $('#iceServers'), newKeyBtn: $('#newKeyBtn'),
+    iceServers: $('#iceServers'), newKeyBtn: $('#newKeyBtn'), gateRemaining: $('#gateRemaining'), gateRenew: $('#gateRenew'), gateRevoke: $('#gateRevoke'),
     storageInfo: $('#storageInfo'), storageClean: $('#storageClean'), audioField: $('#audioField'), audioSel: $('#audioSel'),
     stageWrap: $('#stageWrap'), miniBack: $('#miniBack'), miniClose: $('#miniClose'), pipBtn: $('#pipBtn'),
     awayMsg: $('#awayMsg'), pipReturn: $('#pipReturn'),
@@ -127,7 +127,7 @@
     media: null, progress: null, members: [], tracks: [], cues: new Map(), osEnabled: false, opening: false,
     joined: false, hls: null, streamId: null, primary: '', secondary: '',
     bufferingSent: false, waitTimer: null, loadStartedAt: 0, noDataSince: 0, noDataSent: null, manifestFails: 0, dragging: false, isHost: false, canLibrary: false, libraryConfigured: false, canChangeMedia: true, cohost: null, autoplayBlocked: false,
-    torrent: null, downloadThrottled: false,
+    torrent: null, downloadThrottled: false, gateWaiting: [], gateApproved: false, forceMicOff: false, forceCamOff: false,
     palette: ['#ff6b6b', '#4dabf7', '#51cf66', '#fcc419', '#cc5de8', '#ff922b', '#22b8cf', '#f06595'],
     penMode: false, eraser: false, iceServers: [], hevcFailed: false, hevcStreamFailed: null, sentHevc: null,
   };
@@ -232,7 +232,7 @@
   function lostSocket (ws) {
     S.connected = false;
     clearInterval(pingTimer);
-    if (S.ws === ws && !S.kicked) {
+    if (S.ws === ws && !S.kicked && !S.replaced) {
       setConn('disconnected');
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(connect, 2000);
@@ -262,6 +262,7 @@
     // the server could not reach me and let me go), means trying again.
     ws.onclose = (event) => {
       if (event.code === 4003) onKicked();
+      if (event.code === 4004) onReplaced();
       lostSocket(ws);
     };
   }
@@ -304,6 +305,9 @@
         break;
       case 'pong': onPong(msg); break;
       case 'kicked': onKicked(); break;
+      case 'gate': S.gateWaiting = msg.waiting || []; renderGateAsks(); break;
+      case 'joined_notice': if (S.isHost) toast(t('joined_notice', { name: msg.name })); break;
+      case 'force_av': onForceAv(msg); break;
       case 'repair': onRepair(); break;
       case 'state': {
         lumaWatch.stateAt = performance.now();
@@ -2109,8 +2113,8 @@
       voice.busy[what] = false; renderVoice();
     }
   }
-  const toggleMic = () => setDevice('mic', !voice.mic);
-  const toggleCam = () => setDevice('cam', !voice.cam);
+  const toggleMic = () => { if (S.forceMicOff && !voice.mic) { toast(t('force_mic_notice'), 'error'); return; } setDevice('mic', !voice.mic); };
+  const toggleCam = () => { if (S.forceCamOff && !voice.cam) { toast(t('force_cam_notice'), 'error'); return; } setDevice('cam', !voice.cam); };
   el.micBtn.addEventListener('click', toggleMic);
   el.camBtn.addEventListener('click', toggleCam);
   // The join screen has the same two buttons, with a preview, as in Meet: whatever is on
@@ -2529,6 +2533,11 @@
     el.peerGrantHint.hidden = !grantable || !!m.cohost;
     el.peerStopShare.hidden = !(amTrusted() && screen.owner === m.id);
     el.peerKick.hidden = !(S.isHost && !m.host);
+    el.peerKickBan.hidden = !(S.isHost && !m.host);
+    el.peerForceMic.hidden = !(S.isHost && !m.host);
+    el.peerForceMic.textContent = t(m.forceMicOff ? 'peer_force_mic_lift' : 'peer_force_mic');
+    el.peerForceCam.hidden = !(S.isHost && !m.host);
+    el.peerForceCam.textContent = t(m.forceCamOff ? 'peer_force_cam_lift' : 'peer_force_cam');
     el.peerVol.hidden = !m.joined; // still on the join screen: nothing to hear yet
     renderPeerNet(m.id);
     const r = anchor.getBoundingClientRect();
@@ -2552,6 +2561,20 @@
   });
   el.peerKick.addEventListener('click', () => {
     if (popFor) send({ type: 'kick', to: popFor });
+    el.peerPop.hidden = true;
+  });
+  el.peerKickBan.addEventListener('click', () => {
+    if (popFor) send({ type: 'kick', to: popFor, ban: true });
+    el.peerPop.hidden = true;
+  });
+  el.peerForceMic.addEventListener('click', () => {
+    const m = memberById(popFor);
+    if (m) send({ type: 'force_av', to: m.id, mic: !m.forceMicOff });
+    el.peerPop.hidden = true;
+  });
+  el.peerForceCam.addEventListener('click', () => {
+    const m = memberById(popFor);
+    if (m) send({ type: 'force_av', to: m.id, cam: !m.forceCamOff });
     el.peerPop.hidden = true;
   });
   el.peerVol.addEventListener('input', () => {
@@ -3571,6 +3594,7 @@
       if (note) { note.hidden = !isLocked; note.textContent = t('set_locked'); }
     }
     el.newKeyBtn.disabled = data.keyLocked;
+    renderGateSettings(data.gate);
     el.settingsWarn.textContent = t(!data.canRestart ? 'settings_no_restart' : data.mediaOpen ? 'settings_restart_media' : 'settings_restart');
     el.settingsWarn.hidden = false;
     renderDirs();
@@ -3606,6 +3630,59 @@
     el.speedTestBtn.disabled = false; el.speedTestBtn.classList.remove('busy');
   });
 
+
+  // The gate section saves by itself, at once: no restart, the link keeps working
+  // (except a revoke, which is the point of that button).
+  function renderGateSettings (gate) {
+    if (!gate) return;
+    SH.gate = gate;
+    setRadio('roomType', gate.roomType);
+    $('#roomTtl').value = gate.ttl;
+    $('#roomTtlField').hidden = gate.roomType !== 'short';
+    setRadio('joinApproval', gate.approval ? 'on' : 'off');
+    $('#autoDissolve').checked = !!gate.autoDissolve;
+    $('#maxMembers').value = gate.maxMembers;
+    const remaining = gate.remainingS;
+    el.gateRemaining.hidden = remaining === null || remaining === undefined;
+    if (!el.gateRemaining.hidden) {
+      el.gateRemaining.textContent = t('gate_remaining', { time: fmtTime(remaining) });
+    }
+    el.gateRenew.hidden = gate.roomType !== 'short';
+    const list = $('#banList');
+    list.replaceChildren();
+    if (!gate.bans.length) {
+      const li = document.createElement('li');
+      li.className = 'hint'; li.textContent = t('bans_empty');
+      list.appendChild(li);
+    }
+    for (const ban of gate.bans) {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = ban.name;
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'ghost'; del.textContent = t('ban_unban');
+      del.addEventListener('click', async () => {
+        try { renderGateSettings(await api(`/api/gate/bans/${encodeURIComponent(ban.viewer)}`, { method: 'DELETE' })); }
+        catch (err) { toast(errorText(err), 'error'); }
+      });
+      li.append(name, del);
+      list.appendChild(li);
+    }
+  }
+  async function saveGateSettings () {
+    try {
+      renderGateSettings(await api('/api/gate', { json: {
+        roomType: radio('roomType') || 'long', ttl: $('#roomTtl').value,
+        approval: radio('joinApproval') !== 'off', autoDissolve: $('#autoDissolve').checked,
+        maxMembers: Number($('#maxMembers').value) || 8,
+      } }));
+      loadShare(); // the friend link may have a new key
+    } catch (err) { toast(errorText(err), 'error'); }
+  }
+  el.settingsForm.addEventListener('change', (e) => {
+    if (['roomType', 'joinApproval'].includes(e.target.name) ||
+        ['roomTtl', 'autoDissolve', 'maxMembers'].includes(e.target.id)) saveGateSettings();
+  });
   function renderQuality () {
     el.qualityMbps.closest('.field').hidden = radio('quality') !== 'manual';
   }
@@ -3828,9 +3905,20 @@
   el.newKeyBtn.addEventListener('click', async () => {
     if (!confirm(t('set_new_key_confirm'))) return;
     try {
-      const res = await api('/api/settings/key', { method: 'POST' });
+      await api('/api/settings/key', { method: 'POST' }); // live now, no restart
       closeSettings();
-      afterSave(res);
+      loadShare();
+    } catch (err) { toast(errorText(err), 'error'); }
+  });
+  el.gateRenew.addEventListener('click', async () => {
+    try { renderGateSettings(await api('/api/gate/renew', { method: 'POST' })); }
+    catch (err) { toast(errorText(err), 'error'); }
+  });
+  el.gateRevoke.addEventListener('click', async () => {
+    if (!confirm(t('gate_revoke_hint'))) return;
+    try {
+      renderGateSettings(await api('/api/gate/revoke', { method: 'POST' }));
+      loadShare();
     } catch (err) { toast(errorText(err), 'error'); }
   });
 
@@ -5331,14 +5419,120 @@
   tourEl.end.addEventListener('click', endTour);
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !tourEl.root.hidden) endTour(); });
 
+
+  // ---------------------------------------------------------------- the gate
+  // Before the websocket: the link alone no longer opens the room. The page asks the
+  // gate where it stands; a guest waits on the join screen until the host lets them in.
+  let gateTimer = null;
+  let gateWaitedBase = 0;
+  let gateWaitedAt = 0;
+  function gateNotice (text) {
+    el.gateNotice.hidden = !text;
+    el.gateNotice.textContent = text || '';
+  }
+  async function gateAsk (name) {
+    try { return await api('/api/gate/join', { json: { name } }); } catch { return { state: 'invalid' }; }
+  }
+  async function gateState () {
+    try { return await api('/api/gate/state'); } catch { return { state: 'invalid' }; }
+  }
+  function gateEnter () {
+    S.gateApproved = true;
+    clearInterval(gateTimer); gateTimer = null;
+    gateNotice('');
+    if (!S.ws || S.ws.readyState > WebSocket.OPEN) connect();
+    pollStatus();
+  }
+  function gateWait (state) {
+    gateWaitedBase = state.waitedS || 0;
+    gateWaitedAt = Date.now();
+    const show = () => {
+      const waited = gateWaitedBase + Math.floor((Date.now() - gateWaitedAt) / 1000);
+      gateNotice(`${t(state.reason === 'full' ? 'gate_waiting_full' : 'gate_waiting')} ${t('gate_waited', { s: waited })}`);
+    };
+    show();
+    clearInterval(gateTimer);
+    gateTimer = setInterval(async () => {
+      show();
+      const now = await gateState();
+      if (now.state === 'approved' || now.state === 'host') { gateEnter(); enterRoom(); }
+      else if (now.state === 'denied') { clearInterval(gateTimer); gateNotice(t('gate_denied')); }
+      else if (now.state === 'waiting') { state = now; gateWaitedBase = now.waitedS || 0; gateWaitedAt = Date.now(); }
+    }, 2000);
+  }
+  async function gateBoot () {
+    const state = await gateState();
+    if (state.state === 'host' || state.state === 'approved') { gateEnter(); return; }
+    if (state.state === 'waiting') gateWait(state);
+    else if (state.state === 'denied') gateNotice(t('gate_denied'));
+    // needs_name: the join form asks first; nothing connects until the gate says yes.
+  }
+  function renderGateAsks () {
+    el.gateAsks.replaceChildren();
+    if (amTrusted()) {
+      for (const w of S.gateWaiting) {
+        const card = document.createElement('div');
+        card.className = 'share-ask';
+        const p = document.createElement('span');
+        p.textContent = t('gate_ask', { name: w.name });
+        card.appendChild(p);
+        const row = document.createElement('div');
+        row.className = 'row';
+        for (const [label, cls, allow] of [[t('gate_deny'), 'ghost', false], [t('gate_approve'), 'primary', true]]) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = cls; b.textContent = label;
+          b.addEventListener('click', () => send({ type: 'gate_answer', viewer: w.viewer, allow }));
+          row.appendChild(b);
+        }
+        card.appendChild(row);
+        el.gateAsks.appendChild(card);
+      }
+    }
+    el.gateAsks.hidden = !el.gateAsks.children.length;
+  }
+  function onForceAv (msg) {
+    if (msg.mic && !S.forceMicOff) toast(t('force_mic_notice'), 'error');
+    if (msg.cam && !S.forceCamOff) toast(t('force_cam_notice'), 'error');
+    S.forceMicOff = !!msg.mic;
+    S.forceCamOff = !!msg.cam;
+    if (S.forceMicOff && voice.mic) useTrack('mic', null);
+    if (S.forceCamOff && voice.cam) useTrack('cam', null);
+    renderVoice();
+  }
+  function onReplaced () {
+    S.replaced = true;
+    S.joined = false;
+    clearTimeout(reconnectTimer);
+    closeAllPeers();
+    useTrack('mic', null);
+    useTrack('cam', null);
+    video.pause();
+    el.joinNotice.hidden = true;
+    gateNotice(t('replaced_notice'));
+    el.joinOverlay.hidden = false;
+    setConn('disconnected');
+  }
+  el.lockBtn.addEventListener('click', () => {
+    send({ type: 'playback_lock', value: !(S.room && S.room.locked) });
+  });
+
   // ---------------------------------------------------------------- join
   el.nameInput.value = prefs.name;
   renderLook();
-  el.joinForm.addEventListener('submit', (e) => {
+  el.joinForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     prefs.name = el.nameInput.value.trim().slice(0, 24) || '?';
     prefs.uiLang = el.joinLang.value;
     savePrefs();
+    S.replaced = false;
+    const state = await gateAsk(prefs.name);
+    if (state.state === 'waiting') { gateWait(state); return; }
+    if (state.state === 'denied' || state.state === 'invalid') { gateNotice(t('gate_denied')); return; }
+    gateEnter();
+    enterRoom();
+  });
+  function enterRoom () {
+    if (S.joined) return;
     S.joined = true;
     el.joinOverlay.hidden = true;
     phoneSync();
@@ -5354,7 +5548,7 @@
     audio();
     sendHello();
     applyI18n();
-  });
+  }
 
   // The host removed me (a ghost of mine, or on purpose): devices off, no reconnecting, and
   // back to the join screen, where joining again opens a new connection.
@@ -5407,8 +5601,12 @@
   function renderControls () {
     el.playBtn.classList.toggle('playing', !!S.room.playing);
     el.muteBtn.classList.toggle('muted', video.muted);
-    const disabled = !S.media;
+    const lockedOut = !!(S.room && S.room.locked) && !amTrusted();
+    const disabled = !S.media || lockedOut;
     for (const node of [el.playBtn, el.backBtn, el.fwdBtn, el.seekBar]) node.disabled = disabled;
+    el.lockBtn.hidden = !S.isHost;
+    el.lockBtn.textContent = S.room && S.room.locked ? '🔒' : '🔓';
+    el.lockBtn.title = t(S.room && S.room.locked ? 'playback_unlock' : 'playback_lock');
     el.seekBar.max = String(Math.max(S.media ? S.media.duration : 0, 1));
     if (!roomRunning()) el.stage.classList.remove('idle');
   }
@@ -5917,8 +6115,7 @@
 
   // ---------------------------------------------------------------- start
   applyI18n();
-  connect();
-  pollStatus();
+  gateBoot();
   loadAddons();
   setInterval(pollStatus, 3000);
   setInterval(syncTick, 250);
