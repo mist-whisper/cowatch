@@ -49,6 +49,7 @@
       <div class="screen-tag" id="screenTag" hidden></div>
       <div class="share-asks" id="shareAsks" hidden></div>
       <div class="share-asks gate-asks" id="gateAsks" hidden></div>
+      <div class="resume-asks" id="resumeAsks" hidden></div>
       <ol class="chat-peek" id="chatPeek" aria-live="polite"></ol>
       <div class="chat-dot" aria-hidden="true">
         <svg class="line" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12z"/><path d="M8.5 11h7M8.5 14h4"/></svg>
@@ -624,6 +625,15 @@
           <button type="button" id="storageClean" data-i18n="set_storage_clean"></button>
         </div>
         <p class="hint" data-i18n="set_storage_hint"></p>
+        <p class="hint"><span data-i18n="set_data_dir"></span> <code id="dataDirPath"></code></p>
+        <span class="field-label" data-i18n="cleanup_title"></span>
+        <label class="choice"><input type="checkbox" id="cleanupPlayback">
+          <span><b data-i18n="cleanup_playback"></b><small data-i18n="cleanup_playback_hint"></small></span></label>
+        <label class="choice"><input type="checkbox" id="cleanupSubs">
+          <span><b data-i18n="cleanup_subs"></b><small data-i18n="cleanup_subs_hint"></small></span></label>
+        <label class="choice danger-choice"><input type="checkbox" id="cleanupReset">
+          <span><b data-i18n="cleanup_reset"></b><small data-i18n="cleanup_reset_hint"></small></span></label>
+        <div class="inline-form"><button type="button" id="cleanupRun" data-i18n="cleanup_run"></button></div>
       </fieldset>
 
       <details class="advanced" data-setgroup="advanced" open>

@@ -28,15 +28,15 @@ def clean_gate():
     gate.approval, gate.auto_dissolve, gate.max_members = True, True, 8
     gate.waiting.clear(); gate.pending.clear(); gate.denied.clear()
     gate.bans.clear(); gate.passes.clear(); gate.empty_since = None
-    ctl.room.clients.clear(); ctl.room.cohosts.clear()
-    ctl.room.playback_locked = False
+    ctl.room.clients.clear(); ctl.room.cohosts.clear(); ctl.gate.cohost_exempt.clear()
+    ctl.room.playback_locked = False; ctl.room.mute_all = False
     yield
     (gate.room_type, gate.ttl, gate.expires_at, gate.approval,
      gate.auto_dissolve, gate.max_members) = saved
     gate.waiting.clear(); gate.pending.clear(); gate.denied.clear()
     gate.bans.clear(); gate.passes.clear(); gate.empty_since = None
-    ctl.room.clients.clear(); ctl.room.cohosts.clear()
-    ctl.room.playback_locked = False
+    ctl.room.clients.clear(); ctl.room.cohosts.clear(); ctl.gate.cohost_exempt.clear()
+    ctl.room.playback_locked = False; ctl.room.mute_all = False
     ctl.session = None
 
 
@@ -208,3 +208,70 @@ def test_auto_enter_only_for_known_faces():
         state = g.get("/api/gate/state").json()
         assert state["state"] == "denied" and not state.get("autoEnter")
     ctl.gate.unban("bad-face")
+
+
+def test_mute_all_is_a_room_switch_and_exemption_is_the_hosts_to_give():
+    from server.gate import Gate
+
+    host = _client("host", host=True)
+    run = lambda client, msg: asyncio.run(ctl.handle(client, msg))  # noqa: E731
+    # The host alone: the switch still turns on (the old per-person state could not).
+    run(host, {"type": "force_av", "all": True, "mic": True})
+    assert ctl.room.mute_all and ctl.room.state_msg()["muteAll"] is True
+    assert ctl.room.effective_force_mic(host) is False  # the host is always exempt
+
+    viewer = _client("view")  # joins into the switch: muted, cannot undo it
+    assert ctl.welcome(viewer)["forceMicOff"] is True
+    run(viewer, {"type": "av", "mic": True, "cam": False})
+    assert viewer.mic is False
+
+    cohost = _client("co")
+    ctl.gate.set_cohost("co", True)
+    assert ctl.room.effective_force_mic(cohost) is False  # exempt by default
+    run(cohost, {"type": "av", "mic": True, "cam": False})
+    assert cohost.mic is True
+
+    # The host takes the exemption away: mute-all reaches them, approval stays.
+    run(host, {"type": "cohost_exempt", "to": cohost.id, "value": False})
+    assert cohost.mic is False
+    assert ctl.room.effective_force_mic(cohost) is True
+    assert ctl.room.is_trusted(cohost)
+    members = {m["id"]: m for m in ctl.room.members_msg()["members"]}
+    assert members[cohost.id]["exempt"] is False
+    assert members[viewer.id]["forceMicOff"] is True
+    # ...and it survives a restart, like the co-host list itself.
+    assert Gate(ctl.gate.data_dir, ctl.gate.key).cohost_is_exempt("co") is False
+
+    # The playback lock follows the same exemption.
+    ctl.session = SimpleNamespace(stream=object(), duration=100.0,
+                                  set_viewers_hevc=lambda hevc: None,
+                                  can_serve=lambda target: True)
+    run(host, {"type": "seek", "position": 0})
+    run(host, {"type": "playback_lock", "value": True})
+    run(cohost, {"type": "seek", "position": 40})
+    assert ctl.room.current_position() == 0
+    run(host, {"type": "cohost_exempt", "to": cohost.id, "value": True})
+    run(cohost, {"type": "seek", "position": 40})
+    assert ctl.room.current_position() == 40
+
+    # Switching mute-all off frees everyone; a personal ban would have stayed.
+    run(host, {"type": "force_av", "all": True, "mic": False})
+    assert ctl.room.mute_all is False
+    run(viewer, {"type": "av", "mic": True, "cam": False})
+    assert viewer.mic is True
+    ctl.gate.set_cohost("co", False)
+
+
+def test_cleanup_clears_caches_and_keeps_fonts(tmp_path):
+    from server import cleanup
+
+    for name in ("hls", "thumbs", "torrents", "subs", "fonts"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "x.bin").write_bytes(b"1234")
+    (tmp_path / "settings.json").write_text("{}")
+    got = cleanup.clear_caches(tmp_path, playback=True, subtitles=True)
+    assert got == {"freed": 16, "failed": 0}
+    assert not (tmp_path / "hls" / "x.bin").exists()
+    assert (tmp_path / "fonts" / "x.bin").exists()  # the host's fonts stay
+    assert cleanup.reset_files(tmp_path) == 0
+    assert not (tmp_path / "settings.json").exists()

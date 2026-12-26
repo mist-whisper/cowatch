@@ -33,7 +33,7 @@ from starlette.websockets import WebSocketState
 
 from .addons import AddonError, AddonStore, episode_label, magnet, subtitle_key, subtitle_lang
 from .config import AI_PRESETS, CHOICES, get_settings, load_saved, locked_settings, new_access_key, save_saved
-from . import align, episodes, filepicker, library, netpanel, onboarding, stremio, tailscale, translate, updates
+from . import align, cleanup, episodes, filepicker, library, netpanel, onboarding, stremio, tailscale, translate, updates
 from .version import VERSION
 from .positions import PositionStore
 from .thumbs import ThumbMaker, ThumbStore
@@ -120,6 +120,7 @@ class Controller:
         self.room = Room()
         self.gate = Gate(cfg.data_dir, cfg.access_key)
         self.room.cohosts = self.gate.cohosts  # one set: the gate persists it (gate.json)
+        self.room.cohost_exempt = self.gate.cohost_exempt  # likewise the exemptions
         self.helper = TorrentHelper(cfg.helper_url)
         self.store = SubtitleStore(cfg.subs_dir)
         self.os = OpenSubtitlesClient(cfg.os_api_key, cfg.os_user_agent, cfg.os_username, cfg.os_password)
@@ -219,6 +220,8 @@ class Controller:
             "iceServers": ice_servers(cfg.ice_servers),
             "screen": self.room.screen_msg(),
             "chat": list(self.room.chat),
+            "forceMicOff": self.room.effective_force_mic(client),
+            "forceCamOff": client.force_cam_off,
         }
 
     def _relay(self, sender: Optional[Client], msg: dict, lossy: bool = False) -> None:
@@ -253,6 +256,7 @@ class Controller:
         self.gate.rotate_key()
         self.gate.empty_since = None
         self.room.playback_locked = False
+        self.room.mute_all = False
         for client in list(self.room.clients.values()):
             if not client.host:
                 await self.kick(client)
@@ -336,6 +340,14 @@ class Controller:
         self._relays.add(task)
         task.add_done_callback(self._relays.discard)
 
+    def _push_force_av(self, target: Client) -> None:
+        """Tell one member the mic/camera ban that applies to them now (their own,
+        or the room-wide mute they are not exempt from), and stop their mic."""
+        mic = self.room.effective_force_mic(target)
+        if mic:
+            target.mic = False
+        self._relay_to(target, {"type": "force_av", "mic": mic, "cam": target.force_cam_off})
+
     def _relay_to(self, target: Client, msg: dict) -> None:
         """Like `_relay`, to one viewer. Messages to the same viewer keep their order: each send
         waits for the previous one on that viewer's lock, and the lock serves in turn."""
@@ -343,9 +355,8 @@ class Controller:
         self._relays.add(task)
         task.add_done_callback(self._relays.discard)
 
-    @staticmethod
-    def _set_av(client: Client, msg: dict) -> bool:
-        mic = bool(msg.get("mic")) and not client.force_mic_off
+    def _set_av(self, client: Client, msg: dict) -> bool:
+        mic = bool(msg.get("mic")) and not self.room.effective_force_mic(client)
         cam = bool(msg.get("cam")) and not client.force_cam_off
         changed = (mic, cam) != (client.mic, client.cam)
         client.mic, client.cam = mic, cam
@@ -507,7 +518,17 @@ class Controller:
             target = self.room.clients.get(str(msg.get("to", "")))
             if target is not None and not target.host and target.viewer:
                 self.gate.set_cohost(target.viewer, bool(msg.get("value")))
+                self._push_force_av(target)  # exemption gained or lost with the trust
                 await self.room.broadcast(self.room.members_msg())
+        elif kind == "cohost_exempt" and client.host:
+            # The host takes a co-host's exemption away (or gives it back): they keep
+            # answering the gate, but mute-all and the playback lock now reach them.
+            target = self.room.clients.get(str(msg.get("to", "")))
+            if target is not None and not target.host and self.room.is_cohost(target.viewer):
+                self.gate.set_cohost_exempt(target.viewer, bool(msg.get("value")))
+                self._push_force_av(target)
+                await self.room.broadcast(self.room.members_msg())
+                await self.broadcast_state()
         elif kind == "kick" and client.host:
             target = self.room.clients.get(str(msg.get("to", "")))
             if target is not None and not target.host:
@@ -530,22 +551,24 @@ class Controller:
             await self.broadcast_gate()
         elif kind == "force_av" and client.host:
             # Force a member's mic/camera off (or lift it). The state is the server's:
-            # the member cannot undo it, only the host can.
-            targets = list(self.room.clients.values()) if msg.get("all") else [
-                self.room.clients.get(str(msg.get("to", "")))]
-            for target in targets:
-                if target is None or target.host:
-                    continue
-                if "mic" in msg:
-                    target.force_mic_off = bool(msg["mic"])
-                    if target.force_mic_off:
-                        target.mic = False
-                if "cam" in msg:
-                    target.force_cam_off = bool(msg["cam"])
-                    if target.force_cam_off:
-                        target.cam = False
-                self._relay_to(target, {"type": "force_av", "mic": target.force_mic_off,
-                                        "cam": target.force_cam_off})
+            # the member cannot undo it, only the host can. "all" with a mic value is
+            # the room-wide switch: it holds even with the host alone in the room and
+            # catches whoever joins next; the host and exempt co-hosts are spared.
+            if msg.get("all") and "mic" in msg:
+                self.room.mute_all = bool(msg["mic"])
+                for target in self.room.clients.values():
+                    self._push_force_av(target)
+                await self.broadcast_state()
+            else:
+                target = self.room.clients.get(str(msg.get("to", "")))
+                if target is not None and not target.host:
+                    if "mic" in msg:
+                        target.force_mic_off = bool(msg["mic"])
+                    if "cam" in msg:
+                        target.force_cam_off = bool(msg["cam"])
+                        if target.force_cam_off:
+                            target.cam = False
+                    self._push_force_av(target)
             await self.room.broadcast(self.room.members_msg())
         elif kind == "hello":
             client.name = clean_name(msg.get("name"))
@@ -585,7 +608,7 @@ class Controller:
                 await self.broadcast_state()
                 await self.room.broadcast(self.room.members_msg())
         elif kind in ("play", "pause", "seek") and self.ready:
-            if self.room.playback_locked and not self.room.is_trusted(client):
+            if self.room.playback_locked and not self.room.is_exempt(client):
                 return  # the host locked the controls
             if kind == "play":
                 if self.room.current_position() >= self.session.duration - 1.0:
@@ -1447,9 +1470,15 @@ def is_trusted(request: HTTPConnection) -> bool:
     return is_local(request) or ctl.room.is_cohost(request.cookies.get(VIEWER_COOKIE, ""))
 
 
+def is_exempt(request: HTTPConnection) -> bool:
+    """Exempt from mute-all and the playback lock: the host, and co-hosts the host
+    has not taken the exemption from."""
+    return is_local(request) or ctl.gate.cohost_is_exempt(request.cookies.get(VIEWER_COOKIE, ""))
+
+
 def can_change_media(request: HTTPConnection) -> bool:
     """Opening and closing films: everyone by default, MEDIA_CONTROL=trusted keeps it to the trusted."""
-    if ctl.room.playback_locked and not is_trusted(request):
+    if ctl.room.playback_locked and not is_exempt(request):
         return False
     return cfg.media_control != "trusted" or is_trusted(request)
 
@@ -1997,6 +2026,7 @@ async def api_settings(request: Request):
         "keyLocked": "ACCESS_KEY" in os.environ,
         "gate": ctl.gate.public(),
         "canRestart": launcher is not None,
+        "dataDir": str(cfg.data_dir),
         "mediaOpen": ctl.session is not None,
         "version": VERSION,
         "update": update_check.latest,
@@ -2067,6 +2097,43 @@ async def api_settings_new_key(request: Request):
         raise HTTPException(409, detail="key_locked")
     await ctl.dissolve("host made a new key")
     return {"restart": False, "localLink": local_link(cfg.port, ctl.gate.current_key)}
+
+
+class CleanupBody(BaseModel):
+    playback: bool = False  # HLS segments, thumbnails, downloaded torrents
+    subtitles: bool = False  # the subtitle cache (the host's fonts stay)
+    reset: bool = False  # settings, gate, co-hosts and the room key: first-run again
+
+
+@app.post("/api/settings/cleanup")
+async def api_settings_cleanup(body: CleanupBody, request: Request):
+    """The three clearing choices (cleanup.py), the same the installer offers.
+    Playback cache under a playing film: the film closes first. Reset rotates the
+    key and drops every guest, then restarts so the saved settings really go."""
+    require_local(request)
+    result = {"freed": 0, "failed": 0, "restart": False, "localLink": None, "reset": body.reset}
+    if body.playback and ctl.session is not None:
+        await ctl.close_media()
+    if body.playback or body.subtitles:
+        got = await asyncio.to_thread(cleanup.clear_caches, cfg.data_dir,
+                                      body.playback, body.subtitles)
+        result["freed"], result["failed"] = got["freed"], got["failed"]
+        if body.subtitles:
+            await ctl.broadcast_tracks()
+    if body.reset:
+        await ctl.dissolve("settings reset")  # old links and passes die, guests go
+        ctl.gate.reset()
+        ctl.room.mute_all = False
+        result["failed"] += await asyncio.to_thread(cleanup.reset_files, cfg.data_dir)
+        # The reset list deleted the gate file and the key dissolve() just wrote:
+        # write the fresh gate state and a fresh key back for the next start, so
+        # the link handed to the page is the one that will work after the restart.
+        if "ACCESS_KEY" not in os.environ:
+            ctl.gate.key = new_access_key(cfg.data_dir)
+        ctl.gate.save()
+        result["restart"] = restart_soon()
+        result["localLink"] = local_link(cfg.port, ctl.gate.current_key)
+    return result
 
 
 @app.post("/api/settings/pick-folder")

@@ -1246,3 +1246,40 @@ body.kb-open .stage-wrap { transform: translateY(calc(var(--kb, 0px) * -0.35)); 
   .layout { grid-template-columns: minmax(0,1fr) 340px; align-items: start; }
   .panel { position: sticky; top: 56px; max-height: calc(100dvh - 64px); overflow-y: auto; }
 }
+
+/* zh.14 polish: quieter sliders and buttons, no accidental text selection,
+   the resume card at the bottom, one active look for the host switches. */
+:root { --accent-soft: #5f87b8; --accent-btn: #3d74bd; }
+body { -webkit-user-select: none; user-select: none; }
+input, textarea, select, .chat-msg, .chat-name-line, #friendLink,
+.film-title, .info, code, .dir-list span { -webkit-user-select: text; user-select: text; }
+
+input[type=range] { -webkit-appearance: none; appearance: none; height: 16px; background: transparent; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 3px; border-radius: 2px;
+  background: linear-gradient(to right, var(--accent-soft) var(--fill, 50%), rgba(255,255,255,.22) var(--fill, 50%)); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4.5px;
+  border-radius: 50%; background: #d7e5f5; border: none; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+input[type=range]::-moz-range-track { height: 3px; border-radius: 2px; background: rgba(255,255,255,.22); }
+input[type=range]::-moz-range-progress { height: 3px; border-radius: 2px; background: var(--accent-soft); }
+input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #d7e5f5; border: none; }
+.bar .volume { width: 72px; }
+.card input[type=range], .subs-quick input[type=range] { width: 100%; max-width: 300px; }
+
+.seek-track { height: 5px; }
+.seek-bar:hover .seek-track, .seek-bar.dragging .seek-track { height: 7px; }
+.seek-thumb { width: 12px; height: 12px; }
+.bar { gap: 4px; }
+.bar .time { margin: 0 2px; }
+.bar .icon-btn { padding: 5px; }
+.bar .icon-btn svg { width: 21px; height: 21px; }
+svg.line { stroke-width: 1.8; }
+#lockBtn.locked, #muteAllBtn.active { color: var(--accent); background: rgba(76,154,255,.16); }
+
+button.primary { background: var(--accent-btn); color: #fff; font-weight: 500; font-size: inherit; }
+button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
+
+.resume-asks { position: absolute; left: 50%; transform: translateX(-50%); bottom: 92px; z-index: 6;
+  width: min(340px, calc(100% - 24px)); }
+.resume-asks .share-ask { padding: 10px 12px; }
+.resume-asks .share-ask .row { justify-content: flex-end; gap: 8px; }
+.danger-choice b { color: var(--danger); }
