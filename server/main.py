@@ -2090,6 +2090,7 @@ async def api_share(request: Request):
         "tailscale": await asyncio.to_thread(tailscale.status, tailscale.exe(cfg.tailscale_exe))
         if cfg.connection != "http" else None,
         "canRestart": launcher is not None,
+        "gate": ctl.gate.public(),
         "setupOpen": onboarding.should_open(cfg.data_dir, launcher is not None),
     }
 
