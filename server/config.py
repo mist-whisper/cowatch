@@ -337,6 +337,11 @@ class Settings:
     def thumbs_dir(self) -> Path:
         return self.data_dir / "thumbs"
 
+    @property
+    def fonts_dir(self) -> Path:
+        # Host-supplied ASS fallback fonts (see server/subtitles.LocalFonts).
+        return self.data_dir / "fonts"
+
 
 def _persistent_key(data_dir: Path) -> str:
     """Keep the access key across restarts so the shared link stays valid."""
@@ -371,6 +376,7 @@ def get_settings() -> Settings:
         load_dotenv(Path(dotenv))
     data_dir = Path(_str(os.environ, "DATA_DIR") or default_data_dir()).expanduser().resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "fonts").mkdir(exist_ok=True)  # so the host can find where fonts go
     saved = load_saved(data_dir)
     v = {**saved_env(saved), **os.environ}
     funnel = _int(v, "TAILSCALE_FUNNEL", 0) != 0

@@ -22,6 +22,44 @@ log = logging.getLogger("cowatch.subtitles")
 
 MAX_SUBTITLE_BYTES = 5 * 1024 * 1024
 
+# Host-supplied fonts for ASS effects: files the host drops into DATA_DIR/fonts
+# (e.g. 方正黑体_GBK.ttf). They are served only inside the room, never bundled.
+FONT_MEDIA_TYPES = {
+    ".ttf": "font/ttf", ".otf": "font/otf", ".woff": "font/woff",
+    ".woff2": "font/woff2", ".ttc": "font/collection",
+}
+_PREFERRED_FALLBACK = "方正黑体_GBK"
+
+
+class LocalFonts:
+    """Font files in one folder, listed and served by bare filename only."""
+
+    def __init__(self, root: Path):
+        self.root = root
+
+    def _files(self) -> list[Path]:
+        try:
+            return sorted((p for p in self.root.iterdir()
+                           if p.is_file() and p.suffix.lower() in FONT_MEDIA_TYPES),
+                          key=lambda p: p.name.lower())
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+
+    def list(self) -> list[dict]:
+        files = self._files()
+        default = next((p for p in files if _PREFERRED_FALLBACK in p.stem), None) \
+            or next((p for p in files if re.search(r"[一-鿿]", p.stem)), None) \
+            or (files[0] if files else None)
+        return [{"name": p.name, "family": p.stem, "default": p is default} for p in files]
+
+    def read(self, name: str) -> tuple[bytes, str]:
+        if Path(name).name != name or Path(name).suffix.lower() not in FONT_MEDIA_TYPES:
+            raise SubtitleError("bad font")
+        path = (self.root / name).resolve()
+        if path.parent != self.root.resolve() or not path.is_file():
+            raise SubtitleError("unknown font")
+        return path.read_bytes(), FONT_MEDIA_TYPES[path.suffix.lower()]
+
 # Code pages that old subtitle files for a language usually use, tried after UTF-8.
 LEGACY_CODEPAGES: dict[str, list[str]] = {
     "tr": ["cp1254"], "az": ["cp1254"],

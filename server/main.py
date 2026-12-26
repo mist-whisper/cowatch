@@ -49,6 +49,7 @@ from .room import Client, Room, now_ms
 from .signaling import ice_servers, rtc_data
 from .subtitles import (
     MAX_SUBTITLE_BYTES,
+    LocalFonts,
     OpenSubtitlesClient,
     OpenSubtitlesError,
     SubtitleError,
@@ -2165,6 +2166,22 @@ async def api_subtitle_font(track_id: str, name: str):
                         media_type="font/ttf")
     except SubtitleError:
         raise HTTPException(404, detail="unknown_font") from None
+
+
+@app.get("/api/fonts")
+async def api_local_fonts():
+    """Host-supplied ASS fallback fonts (DATA_DIR/fonts). The key middleware
+    guards /api/, so these only travel inside the room."""
+    return {"fonts": LocalFonts(cfg.fonts_dir).list()}
+
+
+@app.get("/api/fonts/{name}")
+async def api_local_font(name: str):
+    try:
+        data, media_type = LocalFonts(cfg.fonts_dir).read(name)
+    except SubtitleError:
+        raise HTTPException(404, detail="unknown_font") from None
+    return Response(data, media_type=media_type)
 
 
 @app.get("/api/subtitles/{track_id}.vtt")

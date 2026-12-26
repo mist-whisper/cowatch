@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from server.subtitles import (
+    LocalFonts,
     OpenSubtitlesClient,
     OpenSubtitlesError,
     SubtitleError,
@@ -207,3 +208,28 @@ def test_plain_text_track_keeps_no_raw(tmp_path):
     assert "format" not in track
     with pytest.raises(SubtitleError):
         store.raw("film", track["id"])
+
+
+def test_local_fonts_list_default_and_read(tmp_path):
+    fonts = LocalFonts(tmp_path / "fonts")
+    assert fonts.list() == []  # missing folder: no fonts, no error
+    (tmp_path / "fonts").mkdir()
+    (tmp_path / "fonts" / "Arial.ttf").write_bytes(b"a")
+    (tmp_path / "fonts" / "方正黑体_GBK.ttf").write_bytes(b"fz")
+    (tmp_path / "fonts" / "notes.txt").write_text("not a font")
+    listing = fonts.list()
+    assert [f["name"] for f in listing] == ["Arial.ttf", "方正黑体_GBK.ttf"]
+    assert [f["family"] for f in listing if f["default"]] == ["方正黑体_GBK"]
+    data, media_type = fonts.read("方正黑体_GBK.ttf")
+    assert data == b"fz" and media_type == "font/ttf"
+    for bad in ("../方正黑体_GBK.ttf", "notes.txt", "missing.ttf"):
+        with pytest.raises(SubtitleError):
+            fonts.read(bad)
+
+
+def test_local_fonts_default_falls_back_to_cjk_then_first(tmp_path):
+    (tmp_path / "Zebra.woff2").write_bytes(b"z")
+    (tmp_path / "华康少女体.otf").write_bytes(b"h")
+    listing = LocalFonts(tmp_path).list()
+    assert [f["family"] for f in listing if f["default"]] == ["华康少女体"]
+    assert LocalFonts(tmp_path).read("Zebra.woff2")[1] == "font/woff2"
