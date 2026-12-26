@@ -68,7 +68,14 @@ SPEEDTEST_MAX_S = 60.0  # a slower link: measured with what arrived by then
 SPEEDTEST_HOLD_S = 120.0  # a download that never finished frees the endpoint after this
 
 TRANSPORT: Optional[httpx.AsyncBaseTransport] = None  # the tests answer in place of the Funnel
-DOH_URL = "https://cloudflare-dns.com/dns-query"
+# Public resolvers asked in turn for the relay's address, all speaking dns-json. More than
+# one because a single foreign resolver is unreachable from some networks (in mainland
+# China cloudflare-dns.com is reset on a direct connection, while AliDNS answers); the
+# first answer wins, so a dead resolver only costs its short timeout.
+DOH_URLS = ("https://dns.alidns.com/resolve",
+            "https://cloudflare-dns.com/dns-query",
+            "https://dns.google/resolve")
+DOH_TIMEOUT_S = 4.0
 
 
 class Speedtest:
@@ -113,17 +120,18 @@ async def random_body(size: int):
 async def public_address(name: str) -> Optional[str]:
     """The address the internet sees for our name. On this computer MagicDNS answers with the
     Tailscale address, and the test would never leave the computer; a public resolver gives
-    the Funnel relay's. None when it cannot be asked."""
-    try:
-        async with httpx.AsyncClient(timeout=8, verify=tls(), transport=TRANSPORT) as client:
-            res = await client.get(DOH_URL, params={"name": name, "type": "A"},
-                                   headers={"accept": "application/dns-json"})
-            res.raise_for_status()
-            for answer in res.json().get("Answer") or []:
-                if answer.get("type") == 1 and answer.get("data"):
-                    return str(answer["data"])
-    except (httpx.HTTPError, ValueError):
-        return None
+    the Funnel relay's. None when no resolver can be asked."""
+    async with httpx.AsyncClient(timeout=DOH_TIMEOUT_S, verify=tls(), transport=TRANSPORT) as client:
+        for url in DOH_URLS:
+            try:
+                res = await client.get(url, params={"name": name, "type": "A"},
+                                       headers={"accept": "application/dns-json"})
+                res.raise_for_status()
+                for answer in res.json().get("Answer") or []:
+                    if answer.get("type") == 1 and answer.get("data"):
+                        return str(answer["data"])
+            except (httpx.HTTPError, ValueError):
+                continue  # unreachable or garbled: the next resolver may answer
     return None
 
 
