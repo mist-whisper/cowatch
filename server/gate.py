@@ -45,6 +45,7 @@ class Gate:
         self.auto_dissolve = os.environ.get("AUTO_DISSOLVE", "on").lower() != "off"
         self.max_members = 8
         self.bans: dict[str, dict] = {}  # viewer cookie -> {name, at}
+        self.cohosts: set[str] = set()  # viewer cookies the host trusted (co-hosts); survives restarts
         self.passes: dict[str, str] = {}  # sha256(pass token) -> viewer cookie
         self.waiting: dict[str, dict] = {}  # viewer cookie -> {name, since, reason, ip}
         self.pending: dict[str, bool] = {}  # approved, pass not picked up yet -> over capacity?
@@ -80,12 +81,15 @@ class Gate:
             self.bans = {str(k): v for k, v in raw["bans"].items() if isinstance(v, dict)}
         if isinstance(raw.get("passes"), dict):
             self.passes = {str(k): str(v) for k, v in raw["passes"].items()}
+        if isinstance(raw.get("cohosts"), list):
+            self.cohosts = {str(v) for v in raw["cohosts"] if v}
 
     def save(self) -> None:
         data = {
             "roomType": self.room_type, "ttl": self.ttl, "expiresAt": self.expires_at,
             "approval": self.approval, "autoDissolve": self.auto_dissolve,
             "maxMembers": self.max_members, "bans": self.bans, "passes": self.passes,
+            "cohosts": sorted(self.cohosts),
         }
         tmp = self._path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -170,12 +174,24 @@ class Gate:
         self.passes = {h: v for h, v in self.passes.items() if v != viewer}
         self.save()
 
+    def set_cohost(self, viewer: str, value: bool) -> None:
+        """Trust (or untrust) a browser as co-host. Persisted: a restart must not
+        quietly demote the people the host already let in."""
+        if not viewer:
+            return
+        if value:
+            self.cohosts.add(viewer)
+        else:
+            self.cohosts.discard(viewer)
+        self.save()
+
     def is_banned(self, viewer: str) -> bool:
         return bool(viewer) and viewer in self.bans
 
     def ban(self, viewer: str, name: str) -> None:
         if viewer:
             self.bans[viewer] = {"name": name, "at": int(time.time())}
+            self.cohosts.discard(viewer)  # banned is banned, co-host or not
             self.waiting.pop(viewer, None)
             self.pending.pop(viewer, None)
             self.revoke_passes(viewer)

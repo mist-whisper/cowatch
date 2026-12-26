@@ -149,12 +149,26 @@ button.busy:disabled::before, .loading::before {
 
 /* ---- microphone: button, settings menu, member chips ---- */
 .av-group { position: relative; display: flex; align-items: center; margin-left: 6px; }
-.icon.av.off { background: rgba(255, 107, 107, .85); }
-.icon.av.off:hover { background: var(--danger); }
+/* Off is quiet, not an error: the slashed icon in muted grey, no red block. */
+.icon.av.off svg { fill: var(--muted); opacity: .8; }
+.icon.av.off:hover svg { fill: #fff; opacity: 1; }
 .av .i-off, .av.off .i-on { display: none; }
 .av.off .i-off { display: block; }
 .icon.caret { width: 22px; }
-.icon.caret svg { width: 18px; height: 18px; }
+.icon.caret svg { width: 16px; height: 16px; fill: var(--muted); opacity: .75; }
+.icon.caret:hover svg { fill: #fff; opacity: 1; }
+/* Line icons (lock, mute-all): same 22px box as the filled ones, stroked. */
+.icon svg.line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#lockBtn { color: var(--muted); }
+#lockBtn:hover { color: #fff; }
+#lockBtn.locked { color: var(--accent); }
+#lockBtn .i-locked, #lockBtn.locked .i-unlocked { display: none; }
+#lockBtn.locked .i-locked { display: block; }
+#muteAllBtn { color: var(--muted); }
+#muteAllBtn:hover { color: #fff; }
+#muteAllBtn.active { color: var(--accent); }
+#muteAllBtn .i-unmuteall, #muteAllBtn.active .i-muteall { display: none; }
+#muteAllBtn.active .i-unmuteall { display: block; }
 .av-menu {
   position: absolute; left: 0; bottom: calc(100% + 10px); width: 260px; padding: 8px 12px 10px;
   background: rgba(10, 11, 14, .94); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
@@ -590,7 +604,7 @@ a.button.primary { background: var(--accent); color: var(--accent-ink); border-c
   background: rgba(40, 43, 51, .9); border: 1px solid rgba(255, 255, 255, .15);
 }
 .round svg { width: 20px; height: 20px; fill: #fff; }
-.round.av.off { background: rgba(255, 107, 107, .9); border-color: transparent; }
+.round.av.off svg { fill: var(--muted); opacity: .85; }
 /* A small level meter, so you can see your microphone works before joining. */
 .preview-meter { position: absolute; left: 10px; bottom: 16px; display: flex; align-items: flex-end; gap: 2px; height: 22px; }
 .preview-meter i { width: 4px; border-radius: 2px; background: rgba(255, 255, 255, .25); }

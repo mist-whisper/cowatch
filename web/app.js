@@ -15,7 +15,7 @@
     pathForm: $('#pathForm'), pathInput: $('#pathInput'), hostHint: $('#hostHint'),
     libraryBox: $('#libraryBox'), libraryHint: $('#libraryHint'), libraryFilter: $('#libraryFilter'),
     libraryList: $('#libraryList'), peerGrant: $('#peerGrant'), peerGrantHint: $('#peerGrantHint'), peerKick: $('#peerKick'), joinNotice: $('#joinNotice'),
-    screenVideo: $('#screenVideo'), screenTag: $('#screenTag'), shareAsks: $('#shareAsks'), gateAsks: $('#gateAsks'), gateNotice: $('#gateNotice'), lockBtn: $('#lockBtn'), peerKickBan: $('#peerKickBan'), peerForceMic: $('#peerForceMic'), peerForceCam: $('#peerForceCam'), screenBtn: $('#screenBtn'),
+    screenVideo: $('#screenVideo'), screenTag: $('#screenTag'), shareAsks: $('#shareAsks'), gateAsks: $('#gateAsks'), gateNotice: $('#gateNotice'), lockBtn: $('#lockBtn'), muteAllBtn: $('#muteAllBtn'), peerKickBan: $('#peerKickBan'), peerForceMic: $('#peerForceMic'), peerForceCam: $('#peerForceCam'), screenBtn: $('#screenBtn'),
     screenGroup: $('#screenGroup'), screenMenuBtn: $('#screenMenuBtn'), screenMenu: $('#screenMenu'), screenQuality: $('#screenQuality'),
     screenQualityHint: $('#screenQualityHint'), screenStats: $('#screenStats'),
     peerStopShare: $('#peerStopShare'), mediaLockHint: $('#mediaLockHint'),
@@ -5462,7 +5462,13 @@
   }
   async function gateBoot () {
     const state = await gateState();
-    if (state.state === 'host' || state.state === 'approved') { gateEnter(); return; }
+    if (state.state === 'host' || state.state === 'approved') {
+      gateEnter();
+      // A returning face (the host, or a guest with a pass) who already told us
+      // their name walks straight in; the join screen is for first visits.
+      if (state.autoEnter && prefs.name.trim()) enterRoom();
+      return;
+    }
     if (state.state === 'waiting') gateWait(state);
     else if (state.state === 'denied') gateNotice(t('gate_denied'));
     // needs_name: the join form asks first; nothing connects until the gate says yes.
@@ -5515,6 +5521,10 @@
   el.lockBtn.addEventListener('click', () => {
     send({ type: 'playback_lock', value: !(S.room && S.room.locked) });
   });
+  const anyForcedMic = () => S.members.some((m) => !m.host && m.forceMicOff);
+  el.muteAllBtn.addEventListener('click', () => {
+    send({ type: 'force_av', all: true, mic: !anyForcedMic() });
+  });
 
   // ---------------------------------------------------------------- join
   el.nameInput.value = prefs.name;
@@ -5543,9 +5553,17 @@
       connect();
     }
     // Called inside the click, so the browser allows sound for later play() calls
-    // and for the poke sounds.
+    // and for the poke sounds. Auto-entered (no click): the first interaction
+    // anywhere unlocks sound instead, and syncTick shows the tap-to-play note
+    // until then if the film is already running.
     video.play().then(() => { if (!roomRunning()) video.pause(); }).catch(() => {});
     audio();
+    const unlock = () => {
+      audio();
+      if (S.autoplayBlocked) video.play().catch(() => {});
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
     sendHello();
     applyI18n();
   }
@@ -5605,8 +5623,11 @@
     const disabled = !S.media || lockedOut;
     for (const node of [el.playBtn, el.backBtn, el.fwdBtn, el.seekBar]) node.disabled = disabled;
     el.lockBtn.hidden = !S.isHost;
-    el.lockBtn.textContent = S.room && S.room.locked ? '🔒' : '🔓';
+    el.lockBtn.classList.toggle('locked', !!(S.room && S.room.locked));
     el.lockBtn.title = t(S.room && S.room.locked ? 'playback_unlock' : 'playback_lock');
+    el.muteAllBtn.hidden = !S.isHost;
+    el.muteAllBtn.classList.toggle('active', anyForcedMic());
+    el.muteAllBtn.title = t(anyForcedMic() ? 'mute_all_lift' : 'mute_all');
     el.seekBar.max = String(Math.max(S.media ? S.media.duration : 0, 1));
     if (!roomRunning()) el.stage.classList.remove('idle');
   }

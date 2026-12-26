@@ -6,6 +6,11 @@
 #ifndef AppVersion
   #error AppVersion comes from tools\build_windows.ps1, which reads it from server\version.py
 #endif
+#ifndef VersionInfoVersion
+  ; The numeric four-part version Windows shows in the file properties. The build
+  ; script maps 0.4.1-zh.11 to 0.4.1.11; without it this reads 0.0.0.0.
+  #define VersionInfoVersion "0.0.0.0"
+#endif
 #ifndef SourceDir
   #define SourceDir "..\dist\CoWatch"
 #endif
@@ -20,6 +25,7 @@
 AppId={{6E0C2B1A-5C7D-4F0E-9A3B-2D8C4F1E7A90}
 AppName=同映 CoWatch
 AppVersion={#AppVersion}
+VersionInfoVersion={#VersionInfoVersion}
 AppPublisher=mist-whisper
 AppPublisherURL=https://github.com/mist-whisper/cowatch
 AppSupportURL=https://github.com/mist-whisper/cowatch/issues
