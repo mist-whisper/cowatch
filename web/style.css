@@ -1283,3 +1283,81 @@ button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
 .resume-asks .share-ask { padding: 10px 12px; }
 .resume-asks .share-ask .row { justify-content: flex-end; gap: 8px; }
 .danger-choice b { color: var(--danger); }
+
+/* ---- zh.15: phones, portrait and landscape together; OTA box; resume strip ---- */
+.join-logo { width: 72px; height: 72px; max-width: 72px; max-height: 72px; flex: none; }
+.beam-hero { width: min(320px, 100%); height: 104px; max-height: 104px; margin: 0 auto; }
+.logo-mark { max-width: 30px; max-height: 30px; }
+.join-logo.logo-mark { max-width: 72px; max-height: 72px; }
+.update-bar { margin-top: 10px; }
+.update-bar i { background: var(--accent); transition: width .4s ease; }
+#updateState { margin: 0 0 8px; }
+.resume-asks { width: max-content; max-width: calc(100% - 24px); }
+.resume-asks .share-ask { display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 14px; white-space: nowrap; }
+.resume-asks .share-ask .row { flex: none; }
+@media (max-width: 640px) {
+  .resume-asks .share-ask { gap: 8px; white-space: normal; }
+  .resume-asks .share-ask button { padding: 7px 10px; }
+}
+
+/* Portrait phones: the join card fits one screen, the stage sticks, the panel is a drawer. */
+@media (max-width: 640px) and (orientation: portrait) {
+  .overlay { padding: 10px; align-items: start; overflow-y: auto; }
+  .join-card { width: min(420px, 100%); max-height: calc(100dvh - 20px); padding: 16px 18px 14px; }
+  .join-hero { margin-bottom: 2px; }
+  .join-logo { width: 52px; height: 52px; max-width: 52px; max-height: 52px; margin-bottom: 2px; }
+  .beam-hero { height: 54px; max-height: 54px; }
+  .join-card h1 { font-size: 30px; margin-top: -18px; }
+  .brand-slogan { margin-top: 2px; }
+  .join-sub { margin: 6px 0; }
+  .join-card .field { margin: 8px 0; }
+  .join-lang-field { max-width: 150px; }
+  .join-look-details { margin: 8px 0 10px; }
+  .join-card .big { width: 100%; padding: 12px; }
+  .gate-wait-page { padding: 14px 4px 4px; }
+  .top { padding: 6px 10px; gap: 8px; }
+  .layout { padding: 8px 8px 16px; gap: 10px; }
+  .stage-wrap { top: 45px; }
+  .stage { border-radius: 10px; }
+  .panel { border-radius: 14px 14px 0 0; }
+  .panel-body { max-height: 58dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .panel-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .panel-tab { flex: none; padding: 8px 12px; }
+  .chat-peek { bottom: 150px; width: min(78%, 320px); max-height: 30dvh; overflow: hidden; }
+  .stage.idle .chat-peek { bottom: 84px; }
+  .chat-quick { bottom: 82px; }
+  .stage:not(.idle) .subs { bottom: max(var(--sub-bottom), 150px); }
+  body.kb-open .stage-wrap { transform: translateY(calc(var(--kb, 0px) * -0.5)); }
+  .bar { overflow-x: auto; scrollbar-width: none; }
+  .bar::-webkit-scrollbar { display: none; }
+  .ctl-group { flex: none; }
+  .subs-quick { max-height: 62dvh; overflow-y: auto; }
+  .settings-card, .setup-card { max-height: calc(100dvh - 20px); overflow-y: auto; }
+}
+
+/* Landscape phones: one row of 44px controls, the panel as a capped side column. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .overlay { padding: 8px; overflow-y: auto; }
+  .join-card { width: min(520px, 100%); max-height: calc(100dvh - 16px); padding: 12px 20px; }
+  .join-logo { width: 40px; height: 40px; max-width: 40px; max-height: 40px; margin-bottom: 0; }
+  .beam-hero { height: 38px; max-height: 38px; }
+  .join-card h1 { font-size: 26px; margin-top: -12px; }
+  .brand-slogan, .join-sub { margin: 2px 0; }
+  .gate-wait-page { padding: 10px 4px 2px; }
+  .layout { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); gap: 10px; padding: 6px 8px 10px; }
+  .panel { max-height: calc(100dvh - 52px); }
+  .panel-body { max-height: calc(100dvh - 104px); overflow-y: auto; }
+  .bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .bar::-webkit-scrollbar { display: none; }
+  .ctl-group { flex: none; }
+  .icon { min-width: 44px; min-height: 44px; }
+  .icon.caret { min-width: 28px; }
+  .member .member-name, .member .role { display: none; }
+  .chat-peek { bottom: 132px; width: min(340px, 42%); max-height: 34dvh; overflow: hidden; }
+  .stage.idle .chat-peek { bottom: 72px; }
+  .chat-quick { bottom: 76px; }
+  .stage:not(.idle) .subs { bottom: max(var(--sub-bottom), 132px); }
+  .subs-quick { max-height: 76dvh; }
+  .resume-asks { bottom: 84px; }
+  .settings-card, .setup-card { max-height: calc(100dvh - 16px); overflow-y: auto; }
+}

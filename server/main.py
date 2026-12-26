@@ -1403,6 +1403,7 @@ def in_library(path: Path) -> bool:
 
 ctl = Controller()
 update_check = updates.UpdateCheck(cfg.update_url)  # a newer release: the host's notice
+update_installer = updates.UpdateInstaller(cfg.data_dir, update_check)
 
 
 def _key_ok(value: Optional[str]) -> bool:
@@ -1578,7 +1579,10 @@ async def index(request: Request):
         return with_viewer(request, response)
     if not (is_local(request) or key_authorized(request)):
         return HTMLResponse(UNAUTHORIZED_PAGE, status_code=401)
-    return with_viewer(request, FileResponse(cfg.web_dir / "index.html", headers={"Cache-Control": "no-cache"}))
+    # Asset addresses carry the version (?v=0.4.1-zh.15): after an upgrade a phone can
+    # never pair the new page with last version's cached script or stylesheet.
+    page = (cfg.web_dir / "index.html").read_text(encoding="utf-8").replace("__COWATCH_VERSION__", VERSION)
+    return with_viewer(request, HTMLResponse(page, headers={"Cache-Control": "no-cache"}))
 
 
 # Windows can map .js/.css to odd types through the registry; browsers then refuse them.
@@ -1701,7 +1705,7 @@ async def api_status(request: Request):
         "helper": await ctl.helper.healthy(),
         "osEnabled": ctl.os.enabled,
         "isHost": is_local(request),
-        "update": update_check.latest if is_local(request) else None,
+        "update": updates.public_latest(update_check.latest) if is_local(request) else None,
         "canLibrary": is_trusted(request),
         "canChangeMedia": can_change_media(request),
         "libraryConfigured": bool(cfg.library_dirs),
@@ -2002,6 +2006,25 @@ def restart_soon() -> bool:
     return True
 
 
+@app.get("/api/update/state")
+async def api_update_state(request: Request):
+    require_local(request)
+    return {"update": updates.public_latest(update_check.latest), "install": update_installer.public()}
+
+
+@app.post("/api/update/install")
+async def api_update_install(request: Request):
+    """The host clicked update: download, verify and silently install the newer release.
+    The installer closes this app and launches the new one, which opens the room."""
+    require_local(request)
+    if update_check.latest is None:
+        await update_check.check()
+    try:
+        return {"install": update_installer.start()}
+    except updates.UpdateError as exc:
+        raise HTTPException(409, detail=str(exc)) from None
+
+
 @app.get("/api/settings")
 async def api_settings(request: Request):
     require_local(request)
@@ -2029,7 +2052,8 @@ async def api_settings(request: Request):
         "dataDir": str(cfg.data_dir),
         "mediaOpen": ctl.session is not None,
         "version": VERSION,
-        "update": update_check.latest,
+        "update": updates.public_latest(update_check.latest),
+        "updateInstall": update_installer.public(),
     }
 
 

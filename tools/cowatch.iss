@@ -145,7 +145,7 @@ Name: "{autoprograms}\同映 CoWatch"; Filename: "{app}\CoWatch.exe"; IconFilena
 Name: "{autodesktop}\同映 CoWatch"; Filename: "{app}\CoWatch.exe"; IconFilename: "{app}\CoWatch.exe"
 
 [Run]
-Filename: "{app}\CoWatch.exe"; Description: "{cm:LaunchProgram,同映 CoWatch}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\CoWatch.exe"; Description: "{cm:LaunchProgram,同映 CoWatch}"; Flags: nowait postinstall
 
 [UninstallRun]
 ; with its children: the torrent helper, ffmpeg and the Tailscale link it started

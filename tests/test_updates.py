@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 import re
 from pathlib import Path
@@ -34,7 +35,7 @@ def release(tag, **extra):
 
 
 def test_versions_compare_as_numbers():
-    assert updates.parse("v0.10.0") == (0, 10, 0)
+    assert updates.parse("v0.10.0") == (0, 10, 0, 0)
     assert updates.is_newer("v0.10.0", "0.9.1")
     assert updates.is_newer("0.2.1", "0.2.0")
     assert updates.is_newer("v1.0.0", "0.99.99")
@@ -42,10 +43,14 @@ def test_versions_compare_as_numbers():
     assert not updates.is_newer("v0.2.0", "0.2.0")
     for bad in ("v0.3.0-beta.1", "0.3", "latest", None, 3, "v0.3."):
         assert not updates.is_newer(bad, "0.2.0"), bad
-    # this fork's -zh.N suffix compares by upstream base only
-    assert updates.parse("v0.4.1-zh.1") == (0, 4, 1)
+    # this fork's -zh.N suffix counts in full: a fork-only build prompts too
+    assert updates.parse("v0.4.1-zh.1") == (0, 4, 1, 1)
+    assert updates.version_text("v0.4.1-zh.15") == "0.4.1-zh.15"
     assert updates.is_newer("v0.4.2-zh.1", "0.4.1-zh.1")
-    assert not updates.is_newer("v0.4.1-zh.2", "0.4.1-zh.1")
+    assert updates.is_newer("v0.4.1-zh.15", "0.4.1-zh.14")
+    assert not updates.is_newer("v0.4.1-zh.14", "0.4.1-zh.15")
+    assert updates.is_newer("v0.4.2", "0.4.1-zh.14")
+    assert updates.is_newer("v0.4.1-zh.1", "0.4.1")
 
 
 def test_the_version_has_one_source():
@@ -61,15 +66,17 @@ def test_a_newer_release_is_for_the_host_only(monkeypatch):
     monkeypatch.setattr(updates, "TRANSPORT", fake)
     monkeypatch.setattr(main, "update_check", updates.UpdateCheck())
     latest = asyncio.run(main.update_check.check())
-    assert latest == {"version": "99.1.0", "url": "https://github.com/mist-whisper/cowatch/releases/tag/v99.1.0"}
+    assert latest == {"version": "99.1.0", "url": "https://github.com/mist-whisper/cowatch/releases/tag/v99.1.0",
+                      "asset": None}
     request = fake.requests[0]
     assert str(request.url) == "https://api.github.com/repos/mist-whisper/cowatch/releases/latest"
     assert request.headers["user-agent"] == f"Co-Watch/{VERSION}"
     assert "authorization" not in request.headers
     with TestClient(app, **HOST) as host:
-        assert host.get("/api/status").json()["update"] == latest
+        shown = {"version": "99.1.0", "url": latest["url"], "installable": False}
+        assert host.get("/api/status").json()["update"] == shown
         settings = host.get("/api/settings").json()
-        assert settings["version"] == VERSION and settings["update"] == latest
+        assert settings["version"] == VERSION and settings["update"] == shown
     with TestClient(app, cookies={"cw_key": KEY}) as guest:
         assert guest.get("/api/status").json()["update"] is None
         assert guest.get("/api/settings").status_code == 403
@@ -106,3 +113,99 @@ def test_update_check_off_sends_nothing(monkeypatch):
         assert all(getattr(t.get_coro(), "__name__", "") != "loop" for t in main.ctl.tasks)
         assert host.get("/api/status").json()["update"] is None
     assert fake.requests == []
+
+
+def _asset(payload: bytes, version="99.1.0-zh.2", **over):
+    asset = {"name": f"CoWatch-Setup-{version}.exe",
+             "browser_download_url": f"https://github.com/mist-whisper/cowatch/releases/download/v{version}/CoWatch-Setup-{version}.exe",
+             "size": len(payload), "digest": "sha256:" + hashlib.sha256(payload).hexdigest()}
+    asset.update(over)
+    return asset
+
+
+def test_only_this_repos_exact_installer_with_a_digest_is_installable():
+    payload = b"installer-bytes"
+    data = release("v99.1.0-zh.2", assets=[_asset(payload)])
+    assert updates.installer_asset(data, "99.1.0-zh.2")["sha256"] == hashlib.sha256(payload).hexdigest()
+    for bad in (_asset(payload, name="CoWatch-Setup-99.1.0.exe"),
+                _asset(payload, browser_download_url="https://example.com/CoWatch-Setup-99.1.0-zh.2.exe"),
+                _asset(payload, digest=None), _asset(payload, digest="sha256:xyz"),
+                _asset(payload, size=0)):
+        assert updates.installer_asset(release("v99.1.0-zh.2", assets=[bad]), "99.1.0-zh.2") is None, bad
+
+
+class FakeDownload(httpx.AsyncBaseTransport):
+    """Serves the installer bytes, honouring Range; can cut the first try short."""
+
+    def __init__(self, payload: bytes, cut_first: bool = False):
+        self.payload = payload
+        self.cut_first = cut_first
+        self.ranges: list[str | None] = []
+
+    async def handle_async_request(self, request):
+        if "api.github.com" in str(request.url):
+            return httpx.Response(200, json=release("v99.1.0-zh.2", assets=[_asset(self.payload)]))
+        self.ranges.append(request.headers.get("range"))
+        if self.cut_first and len(self.ranges) == 1:
+            return httpx.Response(200, content=self.payload[:5])
+        start = 0
+        if request.headers.get("range"):
+            start = int(request.headers["range"].removeprefix("bytes=").rstrip("-"))
+            return httpx.Response(206, content=self.payload[start:])
+        return httpx.Response(200, content=self.payload)
+
+
+def _installer(tmp_path, monkeypatch, payload=b"installer-bytes", cut_first=False):
+    fake = FakeDownload(payload, cut_first)
+    monkeypatch.setattr(updates, "TRANSPORT", fake)
+    monkeypatch.setattr(updates, "can_install", lambda: True)
+    check = updates.UpdateCheck()
+    asyncio.run(check.check())
+    assert check.latest["version"] == "99.1.0-zh.2" and check.latest["asset"]
+    return updates.UpdateInstaller(tmp_path, check), fake
+
+
+def test_ota_downloads_verifies_and_hands_over(tmp_path, monkeypatch):
+    installer, _fake = _installer(tmp_path, monkeypatch)
+    handed = {}
+    monkeypatch.setattr(updates, "launch_installer",
+                        lambda path, state: handed.update(path=path, state=state))
+    async def run():
+        installer.start()
+        await installer.task
+    asyncio.run(run())
+    assert installer.state == "installing" and installer.public()["percent"] == 100
+    assert handed["path"].read_bytes() == b"installer-bytes"
+
+
+def test_ota_resumes_a_cut_download_and_rejects_a_corrupt_one(tmp_path, monkeypatch):
+    installer, fake = _installer(tmp_path, monkeypatch, cut_first=True)
+    monkeypatch.setattr(updates, "launch_installer", lambda path, state: None)
+    async def run():
+        installer.start(); await installer.task
+        assert installer.state == "failed" and installer.error == "update_bad_download"
+    asyncio.run(run())
+    # the corrupt .part was deleted, so the retry starts clean and succeeds
+    async def retry():
+        installer.start(); await installer.task
+    asyncio.run(retry())
+    assert installer.state == "installing"
+    assert fake.ranges[0] is None
+    # a .part left by a network cut resumes with a Range request
+    part = tmp_path / "updates" / "CoWatch-Setup-99.1.0-zh.2.exe.part"
+    (tmp_path / "updates" / "CoWatch-Setup-99.1.0-zh.2.exe").unlink()
+    part.write_bytes(b"installer")
+    async def resume():
+        installer.start(); await installer.task
+    asyncio.run(resume())
+    assert installer.state == "installing" and fake.ranges[-1] == "bytes=9-"
+
+
+def test_ota_endpoints_are_host_only(monkeypatch):
+    with TestClient(app, cookies={"cw_key": KEY}) as guest:
+        assert guest.get("/api/update/state").status_code == 403
+        assert guest.post("/api/update/install").status_code == 403
+    with TestClient(app, **HOST) as host:
+        state = host.get("/api/update/state").json()
+        assert "install" in state and state["install"]["state"] in (
+            "idle", "downloading", "verifying", "installing", "failed", "done")

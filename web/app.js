@@ -5601,6 +5601,7 @@
     }
     if (state.state === 'waiting') gateWait(state);
     else if (state.state === 'denied') gateNotice(t('gate_denied'));
+    else if (state.state === 'invalid') gateNotice(t('gate_invalid_link'));
     // needs_name: the join form asks first; nothing connects until the gate says yes.
   }
   function renderGateAsks () {
@@ -5668,7 +5669,8 @@
     S.replaced = false;
     const state = await gateAsk(prefs.name);
     if (state.state === 'waiting') { gateWait(state); return; }
-    if (state.state === 'denied' || state.state === 'invalid') { gateNotice(t('gate_denied')); return; }
+    if (state.state === 'denied') { gateNotice(t('gate_denied')); return; }
+    if (state.state === 'invalid') { gateNotice(t('gate_invalid_link')); return; }
     gateEnter();
     enterRoom();
   });
@@ -6183,9 +6185,10 @@
   setInterval(phoneSync, 3000);
 
   // ---------------------------------------------------------------- a newer version (server/updates.py)
-  // The server asks GitHub once a day; the host's Share card and the settings page say when a
-  // newer release is out, with a link to it. Nothing more: no question, no automatic update.
-  const UPD = { latest: null };
+  // The server asks GitHub once a day. The host sees the notice in the Share card, the
+  // settings page and the tray; one click downloads, verifies and silently installs it,
+  // and the release page stays as the manual way.
+  const UPD = { latest: null, install: null, timer: null };
   function updateLink (u) {
     const a = document.createElement('a');
     a.href = u.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
@@ -6195,15 +6198,68 @@
   function renderUpdate (u) {
     UPD.latest = u && u.version && /^https:\/\//.test(u.url || '') ? u : null;
     const note = $('#updateNote');
-    if (!note) return;
-    note.hidden = !UPD.latest;
-    if (!UPD.latest) { note.textContent = ''; return; }
-    note.textContent = `${t('update_out', { version: UPD.latest.version })} `;
-    note.appendChild(updateLink(UPD.latest));
+    if (note) {
+      note.hidden = !UPD.latest;
+      if (!UPD.latest) note.textContent = '';
+      else {
+        note.textContent = `${t('update_out', { version: UPD.latest.version })} `;
+        if (UPD.latest.installable) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'primary'; b.textContent = t('update_install');
+          b.addEventListener('click', startUpdate);
+          note.append(b, ' ');
+        }
+        note.appendChild(updateLink(UPD.latest));
+      }
+    }
+    renderUpdateBox();
   }
+  function renderUpdateBox () {
+    const state = $('#updateState'); if (!state) return;
+    const btn = $('#updateInstall'); const rel = $('#updateRelease');
+    const bar = $('#updateBar'); const fill = $('#updateBarFill');
+    const inst = UPD.install || {};
+    const busy = ['downloading', 'verifying', 'installing'].includes(inst.state);
+    rel.hidden = !UPD.latest;
+    if (UPD.latest) rel.href = UPD.latest.url;
+    btn.hidden = !(UPD.latest && UPD.latest.installable);
+    btn.disabled = busy;
+    bar.hidden = inst.state !== 'downloading';
+    if (fill) fill.style.width = `${inst.percent || 0}%`;
+    if (inst.state === 'downloading') state.textContent = t('update_downloading', { percent: inst.percent || 0 });
+    else if (inst.state === 'verifying') state.textContent = t('update_verifying');
+    else if (inst.state === 'installing') state.textContent = t('update_installing');
+    else if (inst.state === 'failed') state.textContent = t('update_failed');
+    else if (!UPD.latest) state.textContent = t('update_none');
+    else if (UPD.latest.installable) state.textContent = t('update_ready', { version: UPD.latest.version });
+    else state.textContent = `${t('update_out', { version: UPD.latest.version })} ${t('update_manual')}`;
+    if (busy && !UPD.timer) {
+      UPD.timer = setInterval(pollUpdate, 800);
+    } else if (!busy && UPD.timer) {
+      clearInterval(UPD.timer); UPD.timer = null;
+    }
+  }
+  async function pollUpdate () {
+    try {
+      const data = await api('/api/update/state');
+      UPD.install = data.install;
+      renderUpdate(data.update);
+    } catch { /* the app is closing for the install; the new one reopens the room */ }
+  }
+  async function startUpdate () {
+    try {
+      const data = await api('/api/update/install', { method: 'POST' });
+      UPD.install = data.install;
+      renderUpdateBox();
+      if (!UPD.timer) UPD.timer = setInterval(pollUpdate, 800);
+    } catch (err) { toast(errorText(err), 'error'); }
+  }
+  const updateBtn = $('#updateInstall');
+  if (updateBtn) updateBtn.addEventListener('click', startUpdate);
   function renderVersion (data) {
     const node = $('#settingsVersion');
     if (!node || !data.version) return;
+    UPD.install = data.updateInstall || UPD.install;
     renderUpdate(data.update);
     node.textContent = t('update_this', { version: data.version });
     if (UPD.latest) {
