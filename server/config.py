@@ -419,6 +419,6 @@ def get_settings() -> Settings:
         ai_model=_str(v, "AI_MODEL") or preset["model"],
         ai_translate="everyone" if _str(v, "AI_TRANSLATE").lower() == "everyone" else "trusted",
         update_check=_int(v, "UPDATE_CHECK", 1) != 0,
-        update_url=_str(v, "UPDATE_URL") or "https://api.github.com/repos/erkinavcii/CoWatch/releases/latest",
+        update_url=_str(v, "UPDATE_URL") or "https://api.github.com/repos/mist-whisper/cowatch/releases/latest",
         update_delay_s=_int(v, "UPDATE_DELAY_S", 30),
     )

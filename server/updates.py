@@ -20,7 +20,7 @@ from .version import VERSION
 
 log = logging.getLogger("cowatch")
 
-REPO = "erkinavcii/CoWatch"
+REPO = "mist-whisper/cowatch"  # this fork: its own releases, not upstream's
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASE_PAGE = f"https://github.com/{REPO}/releases/tag/"
 FIRST_DELAY_S = 30
@@ -28,11 +28,15 @@ EVERY_S = 24 * 3600
 TIMEOUT_S = 10
 TRANSPORT: Optional[httpx.AsyncBaseTransport] = None  # tests: an httpx transport in place of GitHub
 
-_SEMVER = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+_SEMVER = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-zh\.\d+)?")
 
 
 def parse(tag: object) -> Optional[tuple[int, int, int]]:
-    """"v0.10.0" -> (0, 10, 0). A pre-release ("v0.3.0-beta.1") or anything else -> None."""
+    """"v0.10.0" -> (0, 10, 0). A pre-release ("v0.3.0-beta.1") or anything else -> None.
+
+    This fork's -zh.N suffix is stripped, so versions compare by their upstream base only:
+    0.4.1-zh.2 does not prompt a 0.4.1-zh.1 host. That is accepted — the notice is for a new
+    upstream base, and fork-only rebuilds are announced where the installer is downloaded."""
     if not isinstance(tag, str):
         return None
     m = _SEMVER.fullmatch(tag.strip())

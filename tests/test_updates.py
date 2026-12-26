@@ -42,10 +42,14 @@ def test_versions_compare_as_numbers():
     assert not updates.is_newer("v0.2.0", "0.2.0")
     for bad in ("v0.3.0-beta.1", "0.3", "latest", None, 3, "v0.3."):
         assert not updates.is_newer(bad, "0.2.0"), bad
+    # this fork's -zh.N suffix compares by upstream base only
+    assert updates.parse("v0.4.1-zh.1") == (0, 4, 1)
+    assert updates.is_newer("v0.4.2-zh.1", "0.4.1-zh.1")
+    assert not updates.is_newer("v0.4.1-zh.2", "0.4.1-zh.1")
 
 
 def test_the_version_has_one_source():
-    assert re.fullmatch(r"\d+\.\d+\.\d+", VERSION)
+    assert re.fullmatch(r"\d+\.\d+\.\d+(?:-zh\.\d+)?", VERSION)
     script = (ROOT / "tools" / "build_windows.ps1").read_text(encoding="utf-8")
     assert "server\\version.py" in script
     assert not re.search(r'\$Version = "\d', script)
@@ -57,9 +61,9 @@ def test_a_newer_release_is_for_the_host_only(monkeypatch):
     monkeypatch.setattr(updates, "TRANSPORT", fake)
     monkeypatch.setattr(main, "update_check", updates.UpdateCheck())
     latest = asyncio.run(main.update_check.check())
-    assert latest == {"version": "99.1.0", "url": "https://github.com/erkinavcii/CoWatch/releases/tag/v99.1.0"}
+    assert latest == {"version": "99.1.0", "url": "https://github.com/mist-whisper/cowatch/releases/tag/v99.1.0"}
     request = fake.requests[0]
-    assert str(request.url) == "https://api.github.com/repos/erkinavcii/CoWatch/releases/latest"
+    assert str(request.url) == "https://api.github.com/repos/mist-whisper/cowatch/releases/latest"
     assert request.headers["user-agent"] == f"Co-Watch/{VERSION}"
     assert "authorization" not in request.headers
     with TestClient(app, **HOST) as host:
