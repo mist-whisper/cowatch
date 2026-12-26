@@ -15,6 +15,6 @@ $shortcut.TargetPath = 'powershell.exe'
 $shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$root\tools\cowatch-baslat.ps1`""
 $shortcut.WorkingDirectory = $root
 if (Test-Path $icon) { $shortcut.IconLocation = "$icon,0" }
-$shortcut.Description = 'CoWatch: sunucuyu ve Tailscale''i başlatır, odayı açar'
+$shortcut.Description = 'CoWatch：启动服务器和 Tailscale，打开房间'
 $shortcut.Save()
-"Kısayol oluşturuldu: " + (Join-Path $desktop 'CoWatch.lnk')
+"快捷方式已创建：" + (Join-Path $desktop 'CoWatch.lnk')

@@ -22,6 +22,97 @@ from server.config import get_settings  # noqa: E402
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
+TEXTS = {
+    "zh": {
+        "node_missing": "! 没找到 Node.js：磁力链接功能关闭（本地文件照常可用）。",
+        "helper_deps": "! torrent-helper 依赖还没装：运行 'cd torrent-helper && npm install'。",
+        "tailscale_missing": "! 没装 Tailscale：没有 HTTPS 链接。",
+        "tailscale_stopped": "! Tailscale 没运行或没登录：没有 HTTPS 链接。",
+        "tailscale_failed": "! 'tailscale {connection}' 启动失败（原因见上面）：没有 HTTPS 链接。",
+        "ready": "\nCo-Watch 就绪。",
+        "this_pc": "  本机打开:      {link}",
+        "friends": "  朋友链接:      {link}   <- 把这个发给朋友",
+        "funnel_note": "  (Funnel：链接对互联网开放，朋友不用装 Tailscale 就能进。房间只靠链接里的\n"
+                       "   密钥保护；链接只发给一起看的人。)",
+        "serve_note": "  (Serve：朋友的设备上要有 Tailscale。想让他不装就进，在设置里选 Funnel。)",
+        "tailscale_link": "  Tailscale 链接: {link}   <- 把这个发给朋友",
+        "tailscale_ip_missing": "  没找到 Tailscale IP；用 'tailscale ip -4' 查到后，把链接里的 localhost 换成它。",
+        "lan": "  同一局域网:    {link}",
+        "http_note": "  (http 链接里朋友的摄像头和麦克风打不开；要用得走 Tailscale Serve。)",
+        "share_card": "  设置和分享链接在页面上的「分享」卡片里。",
+        "restarting": "\n设置已更改：正在重启…",
+        "ffmpeg_missing": "! 没找到：{missing}。请安装 ffmpeg 并加入 PATH（或在 .env 里给出 FFMPEG/FFPROBE）。",
+    },
+    "en": {
+        "node_missing": "! Node.js not found: torrents are off (local files still work).",
+        "helper_deps": "! torrent-helper dependencies are not installed: run 'cd torrent-helper && npm install'.",
+        "tailscale_missing": "! Tailscale is not installed: no HTTPS link.",
+        "tailscale_stopped": "! Tailscale is not running or not signed in: no HTTPS link.",
+        "tailscale_failed": "! 'tailscale {connection}' could not start (its message is above): no HTTPS link.",
+        "ready": "\nCo-Watch is ready.",
+        "this_pc": "  This computer: {link}",
+        "friends": "  For friends:   {link}   <- send this one to your friend",
+        "funnel_note": "  (Funnel: the link is open to the internet and your friend enters without installing\n"
+                       "   Tailscale. Only the key in the link protects the room; send it only to the people\n"
+                       "   you watch with.)",
+        "serve_note": "  (Serve: your friend's device needs Tailscale. To let them in without it, pick Funnel\n"
+                      "   in Settings.)",
+        "tailscale_link": "  Tailscale link: {link}   <- send this one to your friend",
+        "tailscale_ip_missing": "  Tailscale IP not found; learn it with 'tailscale ip -4' and put it in the link\n"
+                                "  instead of localhost.",
+        "lan": "  Same home network: {link}",
+        "http_note": "  (On http links your friend's camera and microphone stay closed; that needs\n"
+                     "   Tailscale Serve.)",
+        "share_card": "  Settings and the share link are on the page's \"Share\" card.",
+        "restarting": "\nSettings changed: restarting…",
+        "ffmpeg_missing": "! Not found: {missing}. Install ffmpeg and add it to PATH (or give FFMPEG/FFPROBE in .env).",
+    },
+    "tr": {
+        "node_missing": "! Node.js bulunamadı: torrent özelliği kapalı (yerel dosyalar çalışır).",
+        "helper_deps": "! torrent-helper bağımlılıkları kurulu değil: 'cd torrent-helper && npm install' çalıştır.",
+        "tailscale_missing": "! Tailscale kurulu değil: HTTPS linki yok.",
+        "tailscale_stopped": "! Tailscale çalışmıyor ya da oturum açılmamış: HTTPS linki yok.",
+        "tailscale_failed": "! 'tailscale {connection}' başlatılamadı (mesajı yukarıda): HTTPS linki yok.",
+        "ready": "\nCo-Watch hazır.",
+        "this_pc": "  Bu bilgisayardan:  {link}",
+        "friends": "  Arkadaşlar için:   {link}   <- arkadaşına bunu gönder",
+        "funnel_note": "  (Funnel: link internete açık, arkadaşın Tailscale kurmadan girer. Odayı sadece linkteki\n"
+                       "   anahtar korur; linki yalnızca izleyeceğin kişilere gönder.)",
+        "serve_note": "  (Serve: arkadaşının cihazında Tailscale olmalı. Kurmadan girsin istersen Ayarlar'dan Funnel'ı seç.)",
+        "tailscale_link": "  Tailscale linki:   {link}   <- arkadaşına bunu gönder",
+        "tailscale_ip_missing": "  Tailscale IP'si bulunamadı; 'tailscale ip -4' ile öğrenip linkte localhost yerine yaz.",
+        "lan": "  Aynı ev ağı:       {link}",
+        "http_note": "  (http linklerinde arkadaşın kamerası ve mikrofonu açılmaz; bunun için Tailscale Serve gerekir.)",
+        "share_card": "  Ayarlar ve paylaşım linki: sayfadaki \"Paylaş\" kartında.",
+        "restarting": "\nAyarlar değişti: yeniden başlatılıyor…",
+        "ffmpeg_missing": "! Bulunamadı: {missing}. ffmpeg kurup PATH'e ekle (ya da .env'de FFMPEG/FFPROBE ver).",
+    },
+}
+
+
+def ui_lang() -> str:
+    """The console's language: the system's, among zh/en/tr; Chinese otherwise
+    (this fork's default, as in the interface and the tray menu)."""
+    try:
+        import ctypes
+
+        primary = ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF
+        return {0x1F: "tr", 0x09: "en", 0x04: "zh"}.get(primary, "zh")
+    except (AttributeError, OSError, ImportError):
+        pass
+    import locale
+
+    lang = (locale.getlocale()[0] or "").lower()
+    if lang.startswith(("tr", "turkish")):
+        return "tr"
+    if lang.startswith(("en", "english")):
+        return "en"
+    return "zh"
+
+
+def t(key: str, **params) -> str:
+    return TEXTS[ui_lang()][key].format(**params)
+
 
 def find_tool(name: str) -> str | None:
     return shutil.which(name)
@@ -40,10 +131,10 @@ def start_helper(cfg) -> subprocess.Popen | None:
     helper_dir = ROOT / "torrent-helper"
     node = find_tool("node")
     if not node:
-        print("! Node.js bulunamadı: torrent özelliği kapalı (yerel dosyalar çalışır).")
+        print(t("node_missing"))
         return None
     if not (helper_dir / "node_modules" / "webtorrent").is_dir():
-        print("! torrent-helper bağımlılıkları kurulu değil: 'cd torrent-helper && npm install' çalıştır.")
+        print(t("helper_deps"))
         return None
     env = dict(os.environ)
     env.update({
@@ -131,44 +222,43 @@ class Launcher:
         exe = tailscale.exe(cfg.tailscale_exe)
         if not exe:
             self.share_note = "missing"
-            print("! Tailscale kurulu değil: HTTPS linki yok.")
+            print(t("tailscale_missing"))
             return
         name = tailscale.dns_name(exe)
         if not name:
             self.share_note = "stopped"
-            print("! Tailscale çalışmıyor ya da oturum açılmamış: HTTPS linki yok.")
+            print(t("tailscale_stopped"))
             return
         self.share = tailscale.Share(exe, cfg.connection, cfg.port, name)
         if not self.share.start(self.job):
-            print(f"! 'tailscale {cfg.connection}' başlatılamadı (mesajı yukarıda): HTTPS linki yok.")
+            print(t("tailscale_failed", connection=cfg.connection))
 
     def links(self, cfg, host: str) -> None:
         key = cfg.access_key
         self.friend_link = None
         self.local_link = f"http://localhost:{cfg.port}/?k={key}"
-        print("\nCo-Watch hazır.")
-        print(f"  Bu bilgisayardan:  {self.local_link}")
+        print(t("ready"))
+        print(t("this_pc", link=self.local_link))
         if self.share is not None and self.share.running:
             self.friend_link = f"{self.share.link}/?k={key}"
-            print(f"  Arkadaşlar için:   {self.friend_link}   <- arkadaşına bunu gönder")
+            print(t("friends", link=self.friend_link))
             if cfg.tailscale_funnel:
-                print("  (Funnel: link internete açık, arkadaşın Tailscale kurmadan girer. Odayı sadece linkteki")
-                print("   anahtar korur; linki yalnızca izleyeceğin kişilere gönder.)")
+                print(t("funnel_note"))
             else:
-                print("  (Serve: arkadaşının cihazında Tailscale olmalı. Kurmadan girsin istersen Ayarlar'dan Funnel'ı seç.)")
+                print(t("serve_note"))
         elif host not in LOOPBACK:
             ts = tailscale.ip(tailscale.exe(cfg.tailscale_exe))
             lan = lan_ip()
             if ts:
                 self.friend_link = f"http://{ts}:{cfg.port}/?k={key}"
-                print(f"  Tailscale linki:   {self.friend_link}   <- arkadaşına bunu gönder")
+                print(t("tailscale_link", link=self.friend_link))
             else:
-                print("  Tailscale IP'si bulunamadı; 'tailscale ip -4' ile öğrenip linkte localhost yerine yaz.")
+                print(t("tailscale_ip_missing"))
             if lan:
                 self.friend_link = self.friend_link or f"http://{lan}:{cfg.port}/?k={key}"
-                print(f"  Aynı ev ağı:       http://{lan}:{cfg.port}/?k={key}")
-            print("  (http linklerinde arkadaşın kamerası ve mikrofonu açılmaz; bunun için Tailscale Serve gerekir.)")
-        print("  Ayarlar ve paylaşım linki: sayfadaki \"Paylaş\" kartında.")
+                print(t("lan", link=f"http://{lan}:{cfg.port}/?k={key}"))
+            print(t("http_note"))
+        print(t("share_card"))
         print()
 
     def run(self) -> None:
@@ -194,7 +284,7 @@ class Launcher:
                 self.server.run()
                 if not self.restarting:
                     break
-                print("\nAyarlar değişti: yeniden başlatılıyor…")
+                print(t("restarting"))
         finally:
             if self.share is not None:
                 self.share.stop()
@@ -205,7 +295,7 @@ def main() -> None:
     cfg = get_settings()
     missing = [tool for tool in (cfg.ffmpeg, cfg.ffprobe) if not find_tool(tool)]
     if missing:
-        print(f"! Bulunamadı: {', '.join(missing)}. ffmpeg kurup PATH'e ekle (ya da .env'de FFMPEG/FFPROBE ver).")
+        print(t("ffmpeg_missing", missing=", ".join(missing)))
         sys.exit(1)
     try:
         Launcher().run()

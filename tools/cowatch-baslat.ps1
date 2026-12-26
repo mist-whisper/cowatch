@@ -46,36 +46,36 @@ function Server-Up {
 }
 
 if (-not (Test-Path $python)) {
-    Write-Host "Sanal ortam bulunamadı: $python" -ForegroundColor Red
-    Write-Host "Kurulum adımları için README'nin Windows bölümüne bak."
-    Read-Host "Kapatmak için Enter"
+    Write-Host "没找到虚拟环境：$python" -ForegroundColor Red
+    Write-Host "安装步骤见 README 的 Windows 一节。"
+    Read-Host "按 Enter 关闭"
     exit 1
 }
 
 # 1. Tailscale (internet linki için gerekli)
 $tailscaleWasReady = Tailscale-Ready
 if (-not $tailscaleWasReady) {
-    Write-Host "Tailscale açılıyor..."
+    Write-Host "正在打开 Tailscale..."
     if (-not (Get-Process -Name 'tailscale-ipn' -ErrorAction SilentlyContinue)) {
         Start-Process $tray
     }
     if (-not (Wait-Until { Tailscale-Ready } 60)) {
-        Write-Host "Tailscale 60 sn içinde hazır olmadı; internet linki çalışmayabilir." -ForegroundColor Yellow
+        Write-Host "Tailscale 60 秒内没就绪；互联网链接可能用不了。" -ForegroundColor Yellow
     }
 }
 
 # 2. Sunucu
 if (Server-Up) {
-    Write-Host "CoWatch zaten çalışıyor."
+    Write-Host "CoWatch 已经在运行。"
     if (-not $tailscaleWasReady) {
-        Write-Host "Not: Tailscale yeni açıldı. İnternet linki için CoWatch'ı kapatıp bu kısayolu yeniden çalıştır." -ForegroundColor Yellow
+        Write-Host "注意：Tailscale 是刚打开的。要用互联网链接，请关掉 CoWatch 再重新运行这个快捷方式。" -ForegroundColor Yellow
     }
 } else {
-    Write-Host "CoWatch başlatılıyor (yeni pencerede)..."
+    Write-Host "正在启动 CoWatch（新窗口）..."
     Start-Process -FilePath $python -ArgumentList 'run.py' -WorkingDirectory $root
     if (-not (Wait-Until { Server-Up } 90)) {
-        Write-Host "Sunucu 90 sn içinde açılmadı. Açılan pencerede hataya bak." -ForegroundColor Red
-        Read-Host "Kapatmak için Enter"
+        Write-Host "服务器 90 秒内没起来。看打开的窗口里的报错。" -ForegroundColor Red
+        Read-Host "按 Enter 关闭"
         exit 1
     }
 }
@@ -84,7 +84,7 @@ if (Server-Up) {
 if (Test-Path $keyFile) {
     $key = (Get-Content $keyFile -Raw).Trim()
     Start-Process "http://localhost:${port}/?k=$key"
-    Write-Host "Oda tarayıcıda açıldı. Arkadaş linki açılan pencerede yazıyor."
+    Write-Host "房间已在浏览器打开。朋友链接在打开的窗口里。"
 } else {
     Start-Process "http://localhost:${port}/"
 }

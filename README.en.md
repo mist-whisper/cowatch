@@ -73,11 +73,11 @@ Python packages go into the project's `.venv` folder. `npm.cmd` instead of `npm`
 
 A desktop shortcut when running from source: `powershell -ExecutionPolicy Bypass -File tools\masaustu-kisayolu.ps1` puts a "CoWatch" shortcut on the desktop (once is enough). It runs `tools\cowatch-baslat.ps1`, which starts Tailscale if it is off, starts `run.py` in a new window if the server is not running, and opens the room in the browser. It reads the port the way `run.py` does: environment variable, `.env`, or Settings. Closing the browser tab leaves the server running; closing that console window (or Ctrl+C) stops it, and with it the torrent helper and the Tailscale link.
 
-`run.py` prints two links (its console messages are in Turkish):
+`run.py` prints two links (its console messages default to Chinese in this fork, and follow a Turkish or English system language):
 
 ```
-Bu bilgisayardan:  http://localhost:8000/?k=KEY                  <- this computer
-Arkadaşlar için:   https://pc.tail1234.ts.net/?k=KEY              <- send this one to your friend
+本机打开:      http://localhost:8000/?k=KEY
+朋友链接:      https://pc.tail1234.ts.net/?k=KEY   <- 把这个发给朋友
 ```
 
 The key in the link is the room's password; the browser stores it as a cookie on first visit. It lives in `data/access_key.txt`; "Make a new room key" under Settings → Advanced replaces it, and old links stop working.

@@ -73,11 +73,11 @@ Python 包都装进项目的 `.venv`。用 `npm.cmd` 不用 `npm`，是避开 Po
 
 源码运行时想要桌面快捷方式：`powershell -ExecutionPolicy Bypass -File tools\masaustu-kisayolu.ps1`，桌面上多一个“CoWatch”图标，做一次就够。点它会运行 `tools\cowatch-baslat.ps1`：Tailscale 没开就启动，服务器没跑就在新窗口启动 `run.py`，然后在浏览器打开房间。端口读法和 `run.py` 一致：环境变量、`.env`、设置，依次找。关浏览器标签页服务器照常跑；关控制台窗口（或 Ctrl+C）才停，torrent helper 和 Tailscale 链接跟着一起停。
 
-`run.py` 打印两个链接，控制台消息是土耳其语：
+`run.py` 打印两个链接，控制台消息默认中文（系统语言是土耳其语或英语时跟随系统）：
 
 ```
-Bu bilgisayardan:  http://localhost:8000/?k=KEY                  <- this computer
-Arkadaşlar için:   https://pc.tail1234.ts.net/?k=KEY              <- send this one to your friend
+本机打开:      http://localhost:8000/?k=KEY
+朋友链接:      https://pc.tail1234.ts.net/?k=KEY   <- 把这个发给朋友
 ```
 
 链接里的密钥就是房间密码，浏览器第一次访问存成 cookie，密钥本体在 `data/access_key.txt`。设置 → 高级里“生成新的房间密钥”可以换，旧链接随即失效。
