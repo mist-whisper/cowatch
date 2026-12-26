@@ -123,7 +123,12 @@ $iscc = @(
     "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 6 not found (winget install JRSoftware.InnoSetup)" }
-& $iscc /Q "/DAppVersion=$Version" "/DSourceDir=$app" "/DOutputDir=$dist" "/DIconFile=$icon" (Join-Path $PSScriptRoot "cowatch.iss")
+# Windows file properties want a numeric four-part version: 0.4.1-zh.11 -> 0.4.1.11,
+# a plain upstream 0.4.2 -> 0.4.2.0. The displayed AppVersion keeps the full string.
+$vm = [regex]::Match($Version, '^(\d+)\.(\d+)\.(\d+)(?:-zh\.(\d+))?$')
+if (-not $vm.Success) { throw "cannot map version $Version to a numeric four-part version" }
+$versionInfo = "{0}.{1}.{2}.{3}" -f $vm.Groups[1].Value, $vm.Groups[2].Value, $vm.Groups[3].Value, $(if ($vm.Groups[4].Success) { $vm.Groups[4].Value } else { 0 })
+& $iscc /Q "/DAppVersion=$Version" "/DVersionInfoVersion=$versionInfo" "/DSourceDir=$app" "/DOutputDir=$dist" "/DIconFile=$icon" (Join-Path $PSScriptRoot "cowatch.iss")
 if ($LASTEXITCODE) { throw "Inno Setup failed" }
 
 $setup = Get-Item (Join-Path $dist "CoWatch-Setup-$Version.exe")

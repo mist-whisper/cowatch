@@ -173,3 +173,38 @@ def test_playback_lock_and_forced_mute_and_cohost_powers():
     assert "guest-9" in ctl.gate.pending
     run(cohost, {"type": "kick", "to": viewer.id, "ban": True})
     assert viewer.id in ctl.room.clients and not ctl.gate.is_banned("view")
+
+
+def test_cohosts_survive_a_restart():
+    from server.gate import Gate
+
+    ctl.gate.set_cohost("friend-1", True)
+    assert ctl.room.is_cohost("friend-1")  # room and gate share the one set
+    reloaded = Gate(ctl.gate.data_dir, ctl.gate.key)  # what a restart reads
+    assert "friend-1" in reloaded.cohosts
+    ctl.gate.set_cohost("friend-1", False)  # only the host taking it back ends it
+    assert "friend-1" not in Gate(ctl.gate.data_dir, ctl.gate.key).cohosts
+    # Banning a co-host strips the trust too.
+    ctl.gate.set_cohost("friend-2", True)
+    ctl.gate.ban("friend-2", "Fallen")
+    assert "friend-2" not in Gate(ctl.gate.data_dir, ctl.gate.key).cohosts
+    ctl.gate.unban("friend-2")
+
+
+def test_auto_enter_only_for_known_faces():
+    with TestClient(app, cookies={"cw_key": KEY}, **HOST) as host:
+        state = host.get("/api/gate/state").json()
+        assert state["state"] == "host" and state["autoEnter"] is True
+    with guest("new-face") as g:  # first visit: the join screen asks their name
+        state = g.get("/api/gate/state").json()
+        assert state["state"] == "needs_name" and not state.get("autoEnter")
+    token = ctl.gate.issue_pass("old-face")  # approved before: walks straight in
+    with TestClient(app, cookies={"cw_key": KEY, "cw_viewer": "old-face",
+                                  "cw_pass": token}) as g:
+        state = g.get("/api/gate/state").json()
+        assert state["state"] == "approved" and state["autoEnter"] is True
+    ctl.gate.ban("bad-face", "Bad")
+    with guest("bad-face") as g:
+        state = g.get("/api/gate/state").json()
+        assert state["state"] == "denied" and not state.get("autoEnter")
+    ctl.gate.unban("bad-face")

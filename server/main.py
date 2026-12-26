@@ -119,6 +119,7 @@ class Controller:
     def __init__(self) -> None:
         self.room = Room()
         self.gate = Gate(cfg.data_dir, cfg.access_key)
+        self.room.cohosts = self.gate.cohosts  # one set: the gate persists it (gate.json)
         self.helper = TorrentHelper(cfg.helper_url)
         self.store = SubtitleStore(cfg.subs_dir)
         self.os = OpenSubtitlesClient(cfg.os_api_key, cfg.os_user_agent, cfg.os_username, cfg.os_password)
@@ -505,10 +506,7 @@ class Controller:
             # friend's browser, not to the connection, so a reconnect keeps it.
             target = self.room.clients.get(str(msg.get("to", "")))
             if target is not None and not target.host and target.viewer:
-                if msg.get("value"):
-                    self.room.cohosts.add(target.viewer)
-                else:
-                    self.room.cohosts.discard(target.viewer)
+                self.gate.set_cohost(target.viewer, bool(msg.get("value")))
                 await self.room.broadcast(self.room.members_msg())
         elif kind == "kick" and client.host:
             target = self.room.clients.get(str(msg.get("to", "")))
@@ -1815,23 +1813,23 @@ def _gate_state(request: Request, viewer: str, name: str = "", ask: bool = False
     """Where this browser stands at the door. Returns (state, pass token to set)."""
     gate = ctl.gate
     if is_local(request):
-        return {"state": "host"}, None
+        return {"state": "host", "autoEnter": True}, None
     if not key_authorized(request):
         return {"state": "invalid"}, None
     if gate.is_banned(viewer):
         return {"state": "denied"}, None  # no detail: the same word as a refusal
     if ctl.room.is_cohost(viewer):
-        return {"state": "approved"}, None
+        return {"state": "approved", "autoEnter": True}, None
     if gate.pass_ok(request.cookies.get(PASS_COOKIE), viewer) and not ctl.room_full(viewer):
-        return {"state": "approved"}, None
+        return {"state": "approved", "autoEnter": True}, None
     if viewer in gate.pending and (gate.pending[viewer] or not ctl.room_full(viewer)):
-        return {"state": "approved"}, gate.issue_pass(viewer)
+        return {"state": "approved", "autoEnter": True}, gate.issue_pass(viewer)
     cooldown = gate.denied_for(viewer)
     if cooldown:
         return {"state": "denied", "retryS": cooldown}, None
     full = ctl.room_full(viewer)
     if not gate.approval and not full:
-        return {"state": "approved"}, gate.issue_pass(viewer)
+        return {"state": "approved", "autoEnter": True}, gate.issue_pass(viewer)
     if not ask:
         entry = gate.waiting.get(viewer)
         if entry is None:
