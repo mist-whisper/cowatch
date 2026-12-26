@@ -81,9 +81,9 @@ english.RunningCancel=Cancel the installation
 english.StillRunning=Co-Watch is still running. Quit it from the system tray, then try again.
 english.CleanupTitle=Cache and settings
 english.CleanupText=Nothing is cleared by default. Ticked items are cleared after installing.
-english.CleanupPlayback=Clear the playback cache (HLS segments, thumbnails, torrents)
-english.CleanupSubs=Clear the subtitle cache (your fonts folder stays)
-english.CleanupReset=Reset all settings (settings, gate, co-hosts and room key; old links stop working)
+english.CleanupPlayback=Clear playback cache (HLS, thumbnails, torrents)
+english.CleanupSubs=Clear subtitle cache (fonts folder stays)
+english.CleanupReset=Reset all settings (old links stop working)
 english.ResetConfirm=Reset all settings? Old room links will stop working. This cannot be undone.
 english.DataDirLabel=Data folder: %1
 english.OpenDataDir=Open folder
@@ -101,9 +101,9 @@ turkish.RunningCancel=Kurulumu iptal et
 turkish.StillRunning=Co-Watch hâlâ çalışıyor. Sistem tepsisinden kapatıp tekrar deneyin.
 turkish.CleanupTitle=Önbellek ve ayarlar
 turkish.CleanupText=Varsayılan olarak hiçbir şey temizlenmez. İşaretlenenler kurulumdan sonra temizlenir.
-turkish.CleanupPlayback=Oynatma önbelleğini temizle (HLS parçaları, küçük resimler, torrentler)
+turkish.CleanupPlayback=Oynatma önbelleğini temizle (HLS, küçük resimler)
 turkish.CleanupSubs=Altyazı önbelleğini temizle (yazı tipleri klasörün kalır)
-turkish.CleanupReset=Tüm ayarları sıfırla (ayarlar, kapı, yetkililer ve oda anahtarı; eski linkler çalışmaz)
+turkish.CleanupReset=Tüm ayarları sıfırla (eski linkler çalışmaz)
 turkish.ResetConfirm=Tüm ayarlar sıfırlansın mı? Eski oda linkleri çalışmaz. Bu geri alınamaz.
 turkish.DataDirLabel=Veri klasörü: %1
 turkish.OpenDataDir=Klasörü aç
@@ -121,9 +121,9 @@ russian.RunningCancel=Отменить установку
 russian.StillRunning=Co-Watch всё ещё работает. Выйдите из него в системном трее и повторите.
 russian.CleanupTitle=Кэш и настройки
 russian.CleanupText=По умолчанию ничего не очищается. Отмеченное очистится после установки.
-russian.CleanupPlayback=Очистить кэш воспроизведения (сегменты HLS, миниатюры, торренты)
+russian.CleanupPlayback=Очистить кэш воспроизведения (HLS, миниатюры)
 russian.CleanupSubs=Очистить кэш субтитров (папка шрифтов останется)
-russian.CleanupReset=Сбросить все настройки (настройки, ворота, доверенные и ключ комнаты; старые ссылки перестанут работать)
+russian.CleanupReset=Сбросить все настройки (старые ссылки умрут)
 russian.ResetConfirm=Сбросить все настройки? Старые ссылки на комнату перестанут работать. Это нельзя отменить.
 russian.DataDirLabel=Папка данных: %1
 russian.OpenDataDir=Открыть папку
@@ -279,7 +279,7 @@ var
   Y: Integer;
 begin
   RunningChoice := 3;
-  RunningForm := CreateCustomForm(ScaleX(460), ScaleY(300), False, True);
+  RunningForm := CreateCustomForm(460, 300, False, True);
   try
     RunningForm.Caption := CustomMessage('RunningTitle');
     Text := TNewStaticText.Create(RunningForm);
@@ -349,7 +349,6 @@ begin
   Box.Left := 0; Box.Top := Top;
   Box.Width := CleanupPage.SurfaceWidth;
   Box.Height := ScaleY(36);
-  Box.WordWrap := True;
   Box.Caption := Caption;
   Box.Checked := False;
   if Danger then
@@ -369,7 +368,7 @@ begin
   Lab.Parent := CleanupPage.Surface;
   Lab.Left := 0; Lab.Top := Y;
   Lab.Width := CleanupPage.SurfaceWidth; Lab.AutoSize := False;
-  Lab.Caption := FmtMessage(CustomMessage('VersionLabel'), [InstalledVersion, SetupSetting('AppVersion')]);
+  Lab.Caption := FmtMessage(CustomMessage('VersionLabel'), [InstalledVersion, '{#AppVersion}']);
   Y := Y + ScaleY(24);
   Lab := TNewStaticText.Create(CleanupPage);
   Lab.Parent := CleanupPage.Surface;
@@ -436,7 +435,6 @@ begin
   Result.Parent := UnForm;
   Result.Left := ScaleX(16); Result.Top := Top;
   Result.Width := ScaleX(428); Result.Height := ScaleY(36);
-  Result.WordWrap := True;
   Result.Caption := Caption;
   Result.Checked := False;
   if Danger then
@@ -454,7 +452,7 @@ begin
   if UninstallSilent then
     Exit;
   UnOK := False;
-  UnForm := CreateCustomForm(ScaleX(460), ScaleY(300), False, True);
+  UnForm := CreateCustomForm(460, 300, False, True);
   try
     UnForm.Caption := CustomMessage('UninstallCleanupTitle');
     Text := TNewStaticText.Create(UnForm);
