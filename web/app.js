@@ -106,6 +106,7 @@
   }
   function applyI18n () {
     document.documentElement.lang = prefs.uiLang;
+    document.title = t('app_title');
     document.querySelectorAll('[data-i18n]').forEach((n) => { n.textContent = t(n.dataset.i18n); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((n) => { n.placeholder = t(n.dataset.i18nPlaceholder); });
     document.querySelectorAll('[data-i18n-title]').forEach((n) => { n.title = t(n.dataset.i18nTitle); });
@@ -4407,7 +4408,6 @@
   // is in the corner box (where it is hidden); neither while the tab is behind another one.
   const chatSeen = () => chatOpen() && !AP.on && (!!PIP.win || !document.hidden) &&
     (chatDocked() ? MINI.visible : !el.stage.classList.contains('mini'));
-  const PAGE_TITLE = document.title;
 
   function placeChat () {
     // Aligning beside a picture-in-picture window: the panel stays on the page, in the column.
@@ -4437,7 +4437,7 @@
     el.chatBadge.hidden = !CHAT.unread;
     el.chatBadge.textContent = CHAT.unread > 99 ? '99+' : String(CHAT.unread);
     el.stage.classList.toggle('chat-unread', CHAT.unread > 0); // the dot while the controls are hidden
-    document.title = CHAT.unread ? `(${el.chatBadge.textContent}) ${PAGE_TITLE}` : PAGE_TITLE; // on the tab
+    document.title = CHAT.unread ? `(${el.chatBadge.textContent}) ${t('app_title')}` : t('app_title'); // on the tab
   }
   function onChat (msg) {
     CHAT.messages.push(msg);

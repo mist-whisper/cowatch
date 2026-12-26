@@ -2,6 +2,7 @@
 // Interface strings. Subtitle languages are independent of this: each viewer picks both.
 const I18N = {
   tr: {
+    app_title: 'Co-Watch',
     join_title: 'Odaya katıl',
     join_name: 'Adın',
     join_look: 'Görünüşün (top ve kamera kapalıyken)',
@@ -614,6 +615,7 @@ const I18N = {
     err_tailscale_exe_invalid: 'Bu dosya Tailscale değil (tailscale.exe olmalı).',
   },
   en: {
+    app_title: 'Co-Watch',
     join_title: 'Join the room',
     join_name: 'Your name',
     join_look: 'Your look (the ball, and with the camera off)',
@@ -1226,6 +1228,7 @@ const I18N = {
     err_tailscale_exe_invalid: 'This file is not Tailscale (it should be tailscale.exe).',
   },
   ru: {
+    app_title: 'Co-Watch',
     join_title: 'Войти в комнату',
     join_name: 'Ваше имя',
     join_look: 'Ваш вид (шарик и без камеры)',
@@ -1838,6 +1841,7 @@ const I18N = {
     err_tailscale_exe_invalid: 'Это не Tailscale (нужен файл tailscale.exe).',
   },
   zh: {
+    app_title: '同映',
     join_title: '加入房间',
     join_name: '你的名字',
     join_look: '你的形象（球，摄像头关着时也一样）',
