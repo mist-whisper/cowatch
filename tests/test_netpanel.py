@@ -178,3 +178,31 @@ def test_speedtest_run_is_for_the_host_with_funnel(monkeypatch):
         assert host == "cowatch.example.ts.net" and sni == "cowatch.example.ts.net"
         assert not netpanel.speedtest.measuring and netpanel.speedtest.take_serving()
         netpanel.speedtest.release_serving()
+
+
+def test_public_address_falls_through_dead_resolvers(monkeypatch):
+    import asyncio
+
+    asked = []
+
+    class Resolvers(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            asked.append(request.url.host)
+            if request.url.host == "dns.alidns.com":
+                raise httpx.ConnectError("reset", request=request)
+            if request.url.host == "cloudflare-dns.com":
+                return httpx.Response(200, json={"Answer": [
+                    {"name": "x.ts.net", "type": 5, "data": "relay.example."},
+                    {"name": "relay.example", "type": 1, "data": "203.0.113.9"}]})
+            raise AssertionError("the first answer should have ended the walk")
+
+    monkeypatch.setattr(netpanel, "TRANSPORT", Resolvers())
+    assert asyncio.run(netpanel.public_address("x.ts.net")) == "203.0.113.9"
+    assert asked == ["dns.alidns.com", "cloudflare-dns.com"]
+
+    class AllDead(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            raise httpx.ConnectError("reset", request=request)
+
+    monkeypatch.setattr(netpanel, "TRANSPORT", AllDead())
+    assert asyncio.run(netpanel.public_address("x.ts.net")) is None
