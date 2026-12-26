@@ -1377,6 +1377,7 @@ async def require_key(request: Request, call_next):
 UNAUTHORIZED_PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Co-Watch</title><body style="font-family:system-ui;background:#111;color:#ddd;display:grid;place-items:center;height:100vh;margin:0">
 <div style="max-width:28rem;padding:1rem"><h2>Co-Watch</h2>
+<p>这个链接无效或不完整。请重新打开邀请链接。</p>
 <p>Bu link geçersiz ya da eksik. Davet linkini tekrar aç.</p>
 <p>This link is invalid or incomplete. Open the invite link again.</p>
 <p>Ссылка недействительна. Откройте ссылку-приглашение ещё раз.</p></div></body>"""
