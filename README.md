@@ -230,7 +230,7 @@ python tests/e2e/setup_wizard.py      # the first-run setup wizard and the tour
 
 ## 许可证
 
-[GNU AGPL v3.0](LICENSE) 或更新版本。说白了：可以用、可以改、可以分享；改过的版本通过网络给别人用，就得把源代码也给人家。应用加入界面链接到源代码，就是这个原因。
+[GNU AGPL v3.0](LICENSE) 说白了：可以用、可以改、可以分享；改过的版本通过网络给别人用，用的人就有权拿到源代码。所以加入房间的页面上放了源代码链接，观众随时能拿到正在运行的这个版本的源代码。
 
 `web/vendor/hls.light.min.js`：[hls.js](https://github.com/video-dev/hls.js)，Apache-2.0（`web/vendor/hls.js.LICENSE`）。
 `web/vendor/qrcode.js`：[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator)，MIT（`web/vendor/qrcode.js.LICENSE`）。
