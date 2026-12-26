@@ -7,7 +7,7 @@
   const $ = (sel) => document.querySelector(sel);
   const el = {
     video: $('#video'), stage: $('#stage'), subPrimary: $('#subPrimary'), subSecondary: $('#subSecondary'), assCanvas: $('#assCanvas'),
-    empty: $('#empty'), centerMsg: $('#centerMsg'), controls: $('#controls'), seekBar: $('#seekBar'),
+    empty: $('#empty'), emptyText: $('#emptyText'), emptyPick: $('#emptyPick'), centerMsg: $('#centerMsg'), controls: $('#controls'), seekBar: $('#seekBar'), seekPlayed: $('#seekPlayed'), gateBadge: $('#gateBadge'), toolbarToggle: $('#toolbarToggle'), subsQuickBtn: $('#subsQuickBtn'), subsQuickMenu: $('#subsQuickMenu'), quickPrimarySel: $('#quickPrimarySel'), quickSecondarySel: $('#quickSecondarySel'), quickAssFxField: $('#quickAssFxField'), quickAssFx: $('#quickAssFx'), quickSizeRange: $('#quickSizeRange'), shareGate: $('#shareGate'), qrToggle: $('#qrToggle'), qrWrap: $('#qrWrap'), gateWaitPage: $('#gateWaitPage'), gateWaitText: $('#gateWaitText'), gateWaitMeta: $('#gateWaitMeta'),
     produced: $('#produced'), playBtn: $('#playBtn'), backBtn: $('#backBtn'), fwdBtn: $('#fwdBtn'), tapSeek: $('#tapSeek'),
     timeLabel: $('#timeLabel'), muteBtn: $('#muteBtn'), volume: $('#volume'), fsBtn: $('#fsBtn'),
     filmTitle: $('#filmTitle'), members: $('#members'), conn: $('#conn'), uiLang: $('#uiLang'),
@@ -108,6 +108,7 @@
     document.documentElement.lang = prefs.uiLang;
     document.title = t('app_title');
     document.querySelectorAll('.brand-mark').forEach((n) => { n.innerHTML = t('brand_mark'); });
+    document.querySelectorAll('.brand-slogan').forEach((n) => { n.hidden = prefs.uiLang !== 'zh'; });
     document.querySelectorAll('[data-i18n]').forEach((n) => { n.textContent = t(n.dataset.i18n); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((n) => { n.placeholder = t(n.dataset.i18nPlaceholder); });
     document.querySelectorAll('[data-i18n-title]').forEach((n) => { n.title = t(n.dataset.i18nTitle); });
@@ -1212,7 +1213,7 @@
   function wake () {
     el.stage.classList.remove('idle');
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => { if (roomRunning() && !S.dragging) el.stage.classList.add('idle'); }, 3000);
+    idleTimer = setTimeout(() => { if (roomRunning() && !S.dragging && el.subsQuickMenu.hidden && !el.chatBox.contains(document.activeElement)) el.stage.classList.add('idle'); }, 2500);
   }
   el.stage.addEventListener('mousemove', wake);
   el.stage.addEventListener('touchstart', wake, { passive: true });
@@ -2850,6 +2851,8 @@
   function renderAssFxField () {
     el.assFxField.hidden = !assTrack();
     el.assFx.checked = !!prefs.assFx;
+    el.quickAssFxField.hidden = el.assFxField.hidden;
+    el.quickAssFx.checked = el.assFx.checked;
   }
   // JASSUB calls transferControlToOffscreen on its canvas, which a canvas
   // allows only once ever. Every new instance therefore gets a fresh canvas
@@ -3467,11 +3470,14 @@
     el.friendRow.hidden = !link;
     if (el.friendLink.value !== link) el.friendLink.value = link;
     el.shareHint.textContent = link ? t(`share_hint_${d.connection}`) : t('share_no_link');
+    const g = d.gate;
+    el.shareGate.textContent = g ? t('share_gate', { room: t(g.roomType === 'short' ? 'room_short_short' : 'room_long_short'), approval: t(g.approval ? 'approval_state_on' : 'approval_state_off'), max: g.maxMembers }) : '';
     renderQr(link);
   }
 
   function renderQr (text) {
     el.qrCanvas.hidden = !text || typeof qrcode !== 'function';
+    if (el.qrCanvas.hidden) el.qrWrap.hidden = true;
     if (el.qrCanvas.hidden || SH.qrFor === text) return;
     SH.qrFor = text;
     const qr = qrcode(0, 'M');
@@ -5009,6 +5015,12 @@
     if (words[i].replace(/ /g, '').length < 10 || count.get(words[i]) > 1) { keys.push(['align_short']); warn = true; }
     AP.note = { keys, warn };
     AP.follow = !AP.query; // while searching the list stays where the line was found
+    for (const [quick, main] of [[el.quickPrimarySel, el.primarySel], [el.quickSecondarySel, el.secondarySel]]) {
+      quick.replaceChildren(...[...main.options].map((o) => o.cloneNode(true)));
+      quick.value = main.value;
+    }
+    el.quickAssFxField.hidden = el.assFxField.hidden;
+    el.quickAssFx.checked = el.assFx.checked;
     renderOffsets();
     renderAlign(true);
   });
@@ -5429,6 +5441,7 @@
   function gateNotice (text) {
     el.gateNotice.hidden = !text;
     el.gateNotice.textContent = text || '';
+    if (text) el.gateWaitPage.hidden = true;
   }
   async function gateAsk (name) {
     try { return await api('/api/gate/join', { json: { name } }); } catch { return { state: 'invalid' }; }
@@ -5439,7 +5452,7 @@
   function gateEnter () {
     S.gateApproved = true;
     clearInterval(gateTimer); gateTimer = null;
-    gateNotice('');
+    gateNotice(''); el.gateWaitPage.hidden = true;
     if (!S.ws || S.ws.readyState > WebSocket.OPEN) connect();
     pollStatus();
   }
@@ -5448,7 +5461,10 @@
     gateWaitedAt = Date.now();
     const show = () => {
       const waited = gateWaitedBase + Math.floor((Date.now() - gateWaitedAt) / 1000);
-      gateNotice(`${t(state.reason === 'full' ? 'gate_waiting_full' : 'gate_waiting')} ${t('gate_waited', { s: waited })}`);
+      el.gateNotice.hidden = true;
+      el.gateWaitPage.hidden = false;
+      el.gateWaitText.textContent = `${t(state.reason === 'full' ? 'gate_waiting_full' : 'gate_waiting')} ${t('gate_waited', { s: waited })}`;
+      el.gateWaitMeta.textContent = t('gate_wait_meta', { name: prefs.name || '?' });
     };
     show();
     clearInterval(gateTimer);
@@ -5495,6 +5511,8 @@
       }
     }
     el.gateAsks.hidden = !el.gateAsks.children.length;
+    el.gateBadge.hidden = !el.gateAsks.children.length;
+    el.gateBadge.textContent = String(el.gateAsks.children.length);
   }
   function onForceAv (msg) {
     if (msg.mic && !S.forceMicOff) toast(t('force_mic_notice'), 'error');
@@ -5635,33 +5653,45 @@
   const MIC_OFF_ICON = '<svg class="mic-off" viewBox="0 0 24 24"><path d="M19 11h-1.7c0 .7-.2 1.4-.4 2l1.2 1.3c.6-1 .9-2.1.9-3.3zm-4 .2V5a3 3 0 0 0-6 0v.2zM4.3 3 3 4.3l6 6v.7a3 3 0 0 0 3.7 2.9l1.6 1.7c-.7.3-1.5.5-2.3.5-2.8 0-5.3-2.1-5.3-5.1H5c0 3.4 2.7 6.2 6 6.7V21h2v-3.3c.9-.1 1.8-.4 2.5-.9l4.2 4.2 1.3-1.3z"/></svg>';
   function renderMembers () {
     el.members.replaceChildren();
-    for (const m of S.members) {
+    const shown = S.members.slice(0, 6);
+    for (const m of shown) {
       const chip = document.createElement('span');
       const me = m.id === S.clientId;
       chip.className = 'member';
       chip.dataset.id = m.id;
       if (m.color) chip.style.setProperty('--c', m.color);
       chip.classList.toggle('me', me);
-      chip.classList.toggle('others', !me && (!!m.joined || S.isHost)); // the host can remove a ghost that never joined
+      chip.classList.toggle('host', !!m.host);
+      chip.classList.toggle('others', !me && (!!m.joined || S.isHost));
       chip.classList.toggle('speaking', speaking.has(m.id));
-      const titles = [];
+      const titles = [me ? `${m.name} (${t('you')})` : m.name];
+      if (m.host || m.cohost) titles.push(t(m.host ? 'role_host' : 'role_cohost'));
+      const avatar = document.createElement('span');
+      avatar.className = 'avatar';
+      avatar.textContent = (m.name || '?').trim().slice(0, 1).toUpperCase();
+      chip.appendChild(avatar);
+      const name = document.createElement('span');
+      name.className = 'member-name';
+      name.textContent = m.name;
+      chip.appendChild(name);
       if (m.buffering) { chip.classList.add('buffering'); titles.push(t('buffering')); }
-      chip.textContent = me ? `${m.name} (${t('you')})` : m.name;
-      if (m.host || m.cohost) {
-        const role = document.createElement('span');
-        role.className = 'role';
-        role.textContent = t(m.host ? 'role_host' : 'role_cohost');
-        chip.appendChild(role);
-      }
-      // My own state is known here at once; the server's copy comes back a moment later.
       const micOn = me ? !!voice.mic : !!m.mic;
-      if (m.joined && !micOn) {
-        chip.insertAdjacentHTML('beforeend', MIC_OFF_ICON);
-        titles.push(t('mic_muted'));
+      if (m.joined && !micOn) { chip.insertAdjacentHTML('beforeend', MIC_OFF_ICON); titles.push(t('mic_muted')); }
+      if (m.forceMicOff || m.forceCamOff) {
+        chip.classList.add('forced');
+        chip.insertAdjacentHTML('beforeend', '<svg class="forced-mark line" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>');
       }
+      chip.title = titles.join(' · ');
       chip.dataset.titles = titles.join('\n');
       el.members.appendChild(chip);
       renderNet(m.id);
+    }
+    if (S.members.length > shown.length) {
+      const more = document.createElement('span');
+      more.className = 'member member-more';
+      more.textContent = `+${S.members.length - shown.length}`;
+      more.title = t('members_more', { n: S.members.length - shown.length });
+      el.members.appendChild(more);
     }
   }
 
@@ -5683,6 +5713,8 @@
     el.centerMsg.classList.toggle('clickable', clickable);
     el.centerMsg.classList.toggle('note', note);
     el.empty.hidden = !!S.media || !!screen.owner || S.opening;
+    el.emptyText.textContent = S.isHost ? t('no_media') : t('empty_wait_host');
+    el.emptyPick.hidden = !S.isHost;
     renderLoader();
     el.centerMsg.hidden = !text || !el.loader.hidden;
   }
@@ -5859,6 +5891,7 @@
       doc.documentElement.style.setProperty('--sub-bottom', `${prefs.bottom}%`);
     }
     el.sizeRange.value = prefs.fontSize;
+    el.quickSizeRange.value = prefs.fontSize;
     el.bottomRange.value = prefs.bottom;
   }
 
@@ -5907,6 +5940,7 @@
       } else {
         el.produced.style.width = '0';
       }
+      el.seekPlayed.style.width = duration > 0 ? `${Math.min(100, Number(el.seekBar.value) / duration * 100)}%` : '0';
     }
   }
 
@@ -6092,6 +6126,33 @@
   el.seekBar.addEventListener('input', () => { if (S.media) showThumb(Number(el.seekBar.value)); });
   const endTouchThumb = () => { if (THUMB.touch || !THUMB.hover) hideThumb(); THUMB.touch = false; };
   for (const name of ['change', 'pointerup', 'pointercancel', 'touchend']) el.seekBar.addEventListener(name, endTouchThumb);
+
+  // ---- zh.12 UI: empty-state pick, drawing entry, subtitle quick menu, QR fold ----
+  el.emptyPick.addEventListener('click', () => {
+    document.querySelector('#browseCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  el.toolbarToggle.addEventListener('click', () => {
+    el.toolbar.hidden = !el.toolbar.hidden;
+    el.toolbarToggle.setAttribute('aria-expanded', String(!el.toolbar.hidden));
+    el.toolbarToggle.classList.toggle('on', !el.toolbar.hidden);
+  });
+  el.subsQuickBtn.addEventListener('click', () => { el.subsQuickMenu.hidden = !el.subsQuickMenu.hidden; wake(); });
+  document.addEventListener('click', (e) => {
+    if (!el.subsQuickMenu.hidden && !e.target.closest('.subs-quick-group')) el.subsQuickMenu.hidden = true;
+  });
+  el.quickPrimarySel.addEventListener('change', () => selectTrack('primary', el.quickPrimarySel.value));
+  el.quickSecondarySel.addEventListener('change', () => selectTrack('secondary', el.quickSecondarySel.value));
+  el.quickAssFx.addEventListener('change', () => {
+    el.assFx.checked = el.quickAssFx.checked;
+    el.assFx.dispatchEvent(new Event('change'));
+  });
+  el.quickSizeRange.addEventListener('input', () => {
+    prefs.fontSize = Number(el.quickSizeRange.value); savePrefs(); renderSubStyle();
+  });
+  el.qrToggle.addEventListener('click', () => {
+    el.qrWrap.hidden = !el.qrWrap.hidden;
+    el.qrToggle.setAttribute('aria-expanded', String(!el.qrWrap.hidden));
+  });
 
   // For the browser console: cowatchDebug() shows the sync numbers.
   window.cowatchDebug = () => ({

@@ -9,9 +9,10 @@
 </head>
 <body>
   <header class="top">
-    <div class="brand brand-mark">同<span>·</span>映</div>
+    <div class="brand"><svg class="beam-mark" viewBox="0 0 48 32" aria-hidden="true"><defs><linearGradient id="beamGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4C9AFF" stop-opacity=".95"/><stop offset="1" stop-color="#4C9AFF" stop-opacity="0"/></linearGradient></defs><polygon points="6,4 44,12 44,28 6,10" fill="url(#beamGrad)" opacity=".55"/><circle cx="6" cy="7" r="3.2" fill="#4C9AFF"/><circle cx="6" cy="7" r="6" fill="none" stroke="#4C9AFF" stroke-opacity=".45"/></svg><span class="brand-mark">同<span>·</span>映</span></div>
     <div class="film-title" id="filmTitle"></div>
     <div class="members" id="members"></div>
+    <span class="gate-badge" id="gateBadge" hidden></span>
     <span class="conn" id="conn"></span>
     <select id="uiLang" class="lang-select" aria-label="Language"></select>
   </header>
@@ -33,7 +34,7 @@
         <div class="sub primary" id="subPrimary" hidden></div>
       </div>
       <canvas class="ass-fx" id="assCanvas" hidden></canvas>
-      <div class="empty" id="empty"><p data-i18n="no_media"></p></div>
+      <div class="empty" id="empty"><div class="empty-beam" aria-hidden="true"></div><p id="emptyText" data-i18n="no_media"></p><button type="button" id="emptyPick" class="primary" data-i18n="empty_pick" hidden></button></div>
       <canvas class="draw" id="drawCanvas"></canvas>
       <div class="cursors" id="cursors"></div>
       <div class="center-msg" id="centerMsg" hidden></div>
@@ -104,7 +105,8 @@
         </button>
         <div class="cams" id="cams"></div>
       </div>
-      <div class="toolbar" id="toolbar">
+      <button type="button" id="toolbarToggle" class="toolbar-toggle" data-i18n-title="tool_pen" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 20l1.2-4.2L16.6 4.4a2.1 2.1 0 0 1 3 0l.9.9a2.1 2.1 0 0 1 0 3L9.2 18.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button>
+      <div class="toolbar" id="toolbar" hidden>
         <button type="button" id="penBtn" class="tool" data-i18n-title="tool_pen">
           <svg viewBox="0 0 24 24"><path d="M3.5 20.5l1.3-5L15.6 4.7a1.8 1.8 0 0 1 2.5 0l1.2 1.2a1.8 1.8 0 0 1 0 2.5L8.5 19.2z"/></svg>
         </button>
@@ -132,10 +134,11 @@
       </div>
       <div class="controls" id="controls">
         <div class="seek">
-          <div class="seek-track"><div class="seek-produced" id="produced"></div></div>
+          <div class="seek-track"><div class="seek-produced" id="produced"></div><div class="seek-played" id="seekPlayed"></div></div>
           <input type="range" id="seekBar" min="0" max="1" step="0.1" value="0" aria-label="seek">
         </div>
         <div class="bar">
+          <span class="ctl-group ctl-play">
           <button id="playBtn" class="icon" data-i18n-title="play">
             <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
             <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
@@ -143,6 +146,8 @@
           <button id="backBtn" class="icon text" data-i18n-title="back">−10</button>
           <button id="fwdBtn" class="icon text" data-i18n-title="fwd">+10</button>
           <span id="timeLabel" class="time">0:00 / 0:00</span>
+          </span>
+          <span class="ctl-group ctl-social">
           <span class="av-group">
             <button id="micBtn" class="icon av off" type="button">
               <svg class="i-on" viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3c0 3-2.5 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.4 2.7 6.2 6 6.7V21h2v-3.3c3.3-.5 6-3.3 6-6.7z"/></svg>
@@ -191,6 +196,8 @@
             <svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H10l-5 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/></svg>
             <span class="badge" id="chatBadge" hidden></span>
           </button>
+          </span>
+          <span class="ctl-group ctl-host">
           <button id="lockBtn" class="icon" type="button" data-i18n-title="playback_lock" hidden>
             <svg class="line i-locked" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><path d="M12 14.5v2"/></svg>
             <svg class="line i-unlocked" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.8-1.3"/><path d="M12 14.5v2"/></svg>
@@ -199,7 +206,18 @@
             <svg class="line i-muteall" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M4 4l16 16"/></svg>
             <svg class="line i-unmuteall" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
           </button>
+          </span>
           <span class="spacer"></span>
+          <span class="ctl-group ctl-right">
+          <span class="av-group subs-quick-group">
+            <button id="subsQuickBtn" class="icon" type="button" data-i18n-title="subs_quick"><svg class="line" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h6M7 15.5h10M16 12h1.5"/></svg></button>
+            <div class="av-menu subs-quick" id="subsQuickMenu" hidden>
+              <label class="field"><span data-i18n="subs_primary"></span><select id="quickPrimarySel"></select></label>
+              <label class="field"><span data-i18n="subs_secondary"></span><select id="quickSecondarySel"></select></label>
+              <label class="check" id="quickAssFxField" hidden><input type="checkbox" id="quickAssFx"><span data-i18n="subs_ass_fx"></span></label>
+              <label class="field"><span data-i18n="subs_size"></span><input type="range" id="quickSizeRange" min="60" max="200" step="5"></label>
+            </div>
+          </span>
           <button id="muteBtn" class="icon" data-i18n-title="mute">
             <svg class="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 5V4L8 9zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
             <svg class="i-muted" viewBox="0 0 24 24"><path d="M4 9v6h4l5 5V4L8 9zm15.6 3 2.1-2.1-1.4-1.4-2.1 2.1-2.1-2.1-1.4 1.4 2.1 2.1-2.1 2.1 1.4 1.4 2.1-2.1 2.1 2.1 1.4-1.4z"/></svg>
@@ -211,6 +229,7 @@
           <button id="fsBtn" class="icon" data-i18n-title="fullscreen">
             <svg viewBox="0 0 24 24"><path d="M5 5h5v2H7v3H5zm9 0h5v5h-2V7h-3zM5 14h2v3h3v2H5zm12 3v-3h2v5h-5v-2z"/></svg>
           </button>
+          </span>
         </div>
       </div>
     </div>
@@ -241,9 +260,11 @@
             <input id="friendLink" readonly aria-label="link" spellcheck="false">
             <button type="button" id="copyLink" class="primary" data-i18n="share_copy"></button>
           </div>
+          <p class="share-gate" id="shareGate"></p>
           <p class="hint" id="shareHint"></p>
+          <button type="button" id="qrToggle" class="ghost" data-i18n="share_qr" aria-expanded="false"></button>
         </div>
-        <canvas class="qr" id="qrCanvas" hidden></canvas>
+        <div class="qr-wrap" id="qrWrap" hidden><canvas class="qr" id="qrCanvas" hidden></canvas></div>
       </section>
 
       <section class="card wide" id="browseCard">
@@ -395,12 +416,13 @@
 
   <div class="overlay" id="joinOverlay">
     <form class="join-card" id="joinForm">
-      <h1 class="brand-mark">同<span>·</span>映</h1>
+      <div class="join-hero"><svg class="beam-hero" viewBox="0 0 320 150" aria-hidden="true"><defs><linearGradient id="beamHeroGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4C9AFF" stop-opacity=".9"/><stop offset="1" stop-color="#4C9AFF" stop-opacity="0"/></linearGradient><radialGradient id="beamGlow"><stop offset="0" stop-color="#BFE0FF"/><stop offset=".35" stop-color="#4C9AFF"/><stop offset="1" stop-color="#4C9AFF" stop-opacity="0"/></radialGradient></defs><polygon points="34,18 300,72 300,142 34,34" fill="url(#beamHeroGrad)" opacity=".5"/><circle cx="34" cy="26" r="17" fill="url(#beamGlow)"/><circle cx="34" cy="26" r="4.5" fill="#EAF5FF"/></svg><h1 class="brand-mark">同<span>·</span>映</h1><p class="brand-slogan" data-i18n="brand_slogan"></p></div>
       <p class="join-sub" data-i18n="join_title"></p>
       <p class="join-notice" id="joinNotice" data-i18n="kicked" hidden></p>
       <p class="join-notice" id="gateNotice" hidden></p>
       <label class="field"><span data-i18n="join_name"></span><input id="nameInput" maxlength="24" required autocomplete="nickname"></label>
-      <label class="field"><span data-i18n="join_lang"></span><select id="joinLang"></select></label>
+      <label class="field join-lang-field"><span data-i18n="join_lang"></span><select id="joinLang"></select></label>
+      <details class="join-look-details"><summary data-i18n="join_look_optional"></summary>
       <div class="preview" id="preview">
         <video id="previewVideo" autoplay playsinline muted></video>
         <div class="preview-off"><div class="face" id="previewFace"></div><p data-i18n="preview_off"></p></div>
@@ -414,6 +436,14 @@
         <span class="look-label" data-i18n="join_look"></span>
         <div class="look-colors" id="joinColors"></div>
         <div class="look-animals" id="joinAnimals"></div>
+      </div>
+      </details>
+      <div class="gate-wait-page" id="gateWaitPage" hidden>
+        <span class="breath-dot" aria-hidden="true"></span>
+        <h2 data-i18n="gate_wait_title"></h2>
+        <p id="gateWaitText"></p>
+        <p class="hint" id="gateWaitMeta"></p>
+        <p class="hint" data-i18n="gate_wait_hint"></p>
       </div>
       <button type="submit" class="primary big" data-i18n="join_button"></button>
       <p class="hint" data-i18n="join_hint"></p>
