@@ -166,3 +166,44 @@ def test_opensubtitles_disabled_without_key():
     with pytest.raises(OpenSubtitlesError) as info:
         asyncio.run(OpenSubtitlesClient("", "ua").search(["tr"], moviehash="x"))
     assert info.value.code == "os_not_configured"
+
+
+ASS_TEXT = """[Script Info]
+Title: fx
+ScriptType: v4.00+
+PlayResX: 384
+PlayResY: 288
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\an8\\pos(192,20)\\fad(300,600)}top sign
+Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,{\\k50}ka{\\k50}raoke
+"""
+
+
+def test_ass_raw_and_fonts_are_kept(tmp_path):
+    store = SubtitleStore(tmp_path)
+    cues = parse_cues(ASS_TEXT)
+    track = store.add("film", "zh", "fx", "upload", cues, raw=ASS_TEXT,
+                      fonts=[("My Font.ttf", b"font-bytes")])
+    assert track["format"] == "ass"
+    assert track["fonts"] == ["My_Font.ttf"]
+    assert store.raw("film", track["id"]) == ASS_TEXT
+    assert store.font("film", track["id"], "My_Font.ttf") == b"font-bytes"
+    with pytest.raises(SubtitleError):
+        store.font("film", track["id"], "../My_Font.ttf")
+    assert store.delete("film", track["id"])
+    with pytest.raises(SubtitleError):
+        store.raw("film", track["id"])
+
+
+def test_plain_text_track_keeps_no_raw(tmp_path):
+    store = SubtitleStore(tmp_path)
+    track = store.add("film", "en", "plain", "upload", parse_cues(RU_TEXT), raw=RU_TEXT)
+    assert "format" not in track
+    with pytest.raises(SubtitleError):
+        store.raw("film", track["id"])

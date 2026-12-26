@@ -38,7 +38,8 @@ from .version import VERSION
 from .positions import PositionStore
 from .thumbs import ThumbMaker, ThumbStore
 from .stremio import StremioError
-from .media import (MediaError, MediaSession, MediaSource, clean_title, clear_hls_dir, extract_subtitles,
+from .media import (MediaError, MediaSession, MediaSource, clean_title, clear_hls_dir, extract_fonts,
+                    extract_subtitles,
                     prepare_converting, probe)
 from .oshash import CHUNK, hash_file, hash_from_chunks
 from .presence import (ANIMALS, PALETTE, POKE_INTERVAL_S, chat_text, erase_message, hevc_caps, netstat_values,
@@ -869,6 +870,9 @@ class Controller:
         except MediaError as exc:
             log.warning("subtitles in the file could not be read: %s", exc)
             return
+        fonts = []
+        if any(s.get("codec_name") in ("ass", "ssa") for s in wanted):
+            fonts = await extract_fonts(cfg, session.source.url, session.info.attachments)
         added = 0
         for number, stream in enumerate(wanted, start=1):
             text = texts.get(stream["index"])
@@ -883,7 +887,9 @@ class Controller:
             if (stream.get("disposition") or {}).get("forced"):
                 label += " (forced)"
             self.store.add(key, subtitle_lang(tags.get("language")), label, "embedded", cues,
-                           {"stream": stream["index"], "hashMatch": True})
+                           {"stream": stream["index"], "hashMatch": True},
+                           raw=text if stream.get("codec_name") in ("ass", "ssa") else None,
+                           fonts=fonts)
             added += 1
         log.info("%d subtitles from the file of %s", added, session.source.title)
         if added and self.session is session:
@@ -961,9 +967,10 @@ class Controller:
 
     async def add_uploaded_subtitle(self, data: bytes, filename: str, lang: str, label: str) -> dict:
         session = self._require_session()
-        cues = parse_cues(decode_bytes(data, lang))
+        text = decode_bytes(data, lang)
+        cues = parse_cues(text)
         track = self.store.add(session.source.media_key, lang, label or filename, "upload", cues,
-                               extra={"fileName": filename})
+                               extra={"fileName": filename}, raw=text)
         await self.broadcast_tracks()
         return track
 
@@ -1004,12 +1011,14 @@ class Controller:
                 added.append(existing)
                 continue
             data, meta = await self.os.download(file_id)
-            cues = parse_cues(decode_bytes(data, lang))
+            text = decode_bytes(data, lang)
+            cues = parse_cues(text)
             release = (attrs.get("release") or attrs["files"][0].get("file_name") or "").strip()
             track = self.store.add(
                 session.source.media_key, lang, release[:80] or "OpenSubtitles", "opensubtitles", cues,
                 extra={"fileId": file_id, "hashMatch": bool(attrs.get("moviehash_match")),
                        "remaining": meta.get("remaining")},
+                raw=text,
             )
             added.append(track)
         await self.broadcast_tracks()
@@ -1117,9 +1126,10 @@ class Controller:
         if existing:
             return {**existing, "key": subtitle_key(item["url"])}
         data = await self.addons.download(item["url"], MAX_SUBTITLE_BYTES)
-        cues = parse_cues(decode_bytes(data, item["lang"]))
+        text = decode_bytes(data, item["lang"])
+        cues = parse_cues(text)
         track = self.store.add(session.source.media_key, item["lang"], item.get("label") or item["addon"], "addon", cues,
-                               extra={"url": item["url"]})
+                               extra={"url": item["url"]}, raw=text)
         await self.broadcast_tracks()
         return {**track, "key": subtitle_key(item["url"])}
 
@@ -2135,6 +2145,26 @@ def _cues_or_404(track_id: str):
 @app.get("/api/subtitles/{track_id}.json")
 async def api_subtitle_json(track_id: str):
     return {"id": track_id, "cues": _cues_or_404(track_id)}
+
+
+@app.get("/api/subtitles/{track_id}.ass")
+async def api_subtitle_ass(track_id: str):
+    session = ctl._require_session()
+    try:
+        return Response(ctl.store.raw(session.source.media_key, track_id),
+                        media_type="text/plain; charset=utf-8")
+    except SubtitleError:
+        raise HTTPException(404, detail="unknown_track") from None
+
+
+@app.get("/api/subtitles/{track_id}/fonts/{name}")
+async def api_subtitle_font(track_id: str, name: str):
+    session = ctl._require_session()
+    try:
+        return Response(ctl.store.font(session.source.media_key, track_id, name),
+                        media_type="font/ttf")
+    except SubtitleError:
+        raise HTTPException(404, detail="unknown_font") from None
 
 
 @app.get("/api/subtitles/{track_id}.vtt")
