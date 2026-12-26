@@ -169,3 +169,13 @@ def test_the_funnel_budget_is_on_with_funnel_and_auto_quality_only(fresh, monkey
     monkeypatch.delenv("FUNNEL_BUDGET_KBPS")
     get_settings.cache_clear()
     assert get_settings().funnel_budget_kbps == 0  # "original" means the original
+
+
+def test_addons_off_by_default_and_old_manual_list_stays_on(tmp_path):
+    assert load_saved(tmp_path)["addons"] == "off"
+    assert saved_env(config.DEFAULTS)["ADDONS_ENABLED"] == "0"
+    (tmp_path / "settings.json").write_text(json.dumps({"connection": "funnel"}), encoding="utf-8")
+    (tmp_path / "addons.json").write_text(json.dumps([{"url": "https://x.example/manifest.json"}]), encoding="utf-8")
+    assert load_saved(tmp_path)["addons"] == "on"  # hand-added before the switch existed
+    (tmp_path / "settings.json").write_text(json.dumps({"addons": "off"}), encoding="utf-8")
+    assert load_saved(tmp_path)["addons"] == "off"  # an explicit off wins

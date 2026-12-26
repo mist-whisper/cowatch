@@ -123,7 +123,7 @@ class Controller:
         self.helper = TorrentHelper(cfg.helper_url)
         self.store = SubtitleStore(cfg.subs_dir)
         self.os = OpenSubtitlesClient(cfg.os_api_key, cfg.os_user_agent, cfg.os_username, cfg.os_password)
-        self.addons = AddonStore(cfg.data_dir / "addons.json", builtin=cfg.addons_builtin)
+        self.addons = AddonStore(cfg.data_dir / "addons.json", builtin=cfg.addons_builtin, enabled=cfg.addons_enabled)
         self.session: Optional[MediaSession] = None
         self.opening = False
         self.open_lock = asyncio.Lock()
@@ -1924,6 +1924,7 @@ class SettingsBody(BaseModel):
     aiApiKey: Optional[str] = Field(None, max_length=300)  # None keeps the saved one
     aiModel: str = Field("", max_length=120)
     aiTranslate: Literal[CHOICES["aiTranslate"]] = "trusted"
+    addons: Literal[CHOICES["addons"]] = "off"
 
 
 class SetupBody(BaseModel):
@@ -1991,6 +1992,7 @@ async def api_settings(request: Request):
             "osApiKey": cfg.os_api_key, "osUsername": cfg.os_username,
             "aiProvider": cfg.ai_provider, "aiProtocol": cfg.ai_protocol, "aiBaseUrl": cfg.ai_base_url,
             "aiModel": cfg.ai_model, "aiTranslate": cfg.ai_translate, "aiEnabled": cfg.ai_enabled,
+            "addons": "on" if ctl.addons.enabled else "off",
         },
         "keyLocked": "ACCESS_KEY" in os.environ,
         "gate": ctl.gate.public(),
@@ -2247,7 +2249,23 @@ def _addon_error(exc: AddonError) -> HTTPException:
 
 @app.get("/api/addons")
 async def api_addons(request: Request):
-    return {"addons": await ctl.addons.listing(), "canEdit": is_local(request)}
+    return {"addons": await ctl.addons.listing(), "canEdit": is_local(request), "enabled": ctl.addons.enabled}
+
+
+class AddonsToggleBody(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/addons/enabled")
+async def api_addons_enabled(body: AddonsToggleBody, request: Request):
+    """The settings switch: takes effect at once, no restart. Off unloads every
+    add-on (catalogs and management disappear); the saved list stays for later."""
+    require_local(request)
+    ctl.addons.enabled = body.enabled
+    saved = load_saved(cfg.data_dir)
+    saved["addons"] = "on" if body.enabled else "off"
+    save_saved(cfg.data_dir, saved)
+    return {"enabled": ctl.addons.enabled}
 
 
 @app.post("/api/addons")

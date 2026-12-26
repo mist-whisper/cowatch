@@ -64,7 +64,7 @@
     stageWrap: $('#stageWrap'), miniBack: $('#miniBack'), miniClose: $('#miniClose'), pipBtn: $('#pipBtn'),
     awayMsg: $('#awayMsg'), pipReturn: $('#pipReturn'),
     chatBtn: $('#chatBtn'), chatBadge: $('#chatBadge'), chatBox: $('#chatBox'), chatClose: $('#chatClose'),
-    chatLog: $('#chatLog'), chatForm: $('#chatForm'), chatInput: $('#chatInput'), chatPeek: $('#chatPeek'),
+    chatLog: $('#chatLog'), chatForm: $('#chatForm'), chatInput: $('#chatInput'), chatPeek: $('#chatPeek'), chatQuickForm: $('#chatQuickForm'), chatQuickInput: $('#chatQuickInput'), panel: $('#panel'), panelBody: $('#panelBody'), panelToggle: $('#panelToggle'), memberList: $('#memberList'), pendingList: $('#pendingList'), pendingHead: $('#pendingHead'), panelChatLog: $('#panelChatLog'), browseCard: $('#browseCard'), mediaCard: $('#mediaCard'), subsCard: $('#subsCard'), addonsToggle: $('#addonsToggle'), gateSummary: $('#gateSummary'),
     watch: $('#watch'), chatDock: $('#chatDock'),
     chatName: $('#chatName'), chatTabs: $('#chatTabs'), chatTabChat: $('#chatTabChat'), chatTabAlign: $('#chatTabAlign'),
     alignPane: $('#alignPane'), alignTitle: $('#alignTitle'), alignSlot: $('#alignSlot'), alignSearch: $('#alignSearch'),
@@ -90,7 +90,7 @@
     name: '', uiLang: 'zh', primaryLang: '', secondaryLang: '',
     fontSize: 100, bottom: 8, assFx: true, searchLangs: '', volume: 1, muted: false, color: '', sfx: true,
     micDevice: '', duck: true, peerVolume: {}, micHintShown: false, camDevice: '', showSelf: true, showCams: true,
-    camCorner: 'tr', camsSmall: false, camBox: null, browseCatalog: '', chatDock: true, eraseWhole: false, screenQuality: 'auto',
+    camCorner: 'tr', camsSmall: false, camBox: null, browseCatalog: '', chatDock: true, chatBubbles: true, panelTab: 'pick', panelOpen: true, eraseWhole: false, screenQuality: 'auto',
     align: {}, // each subtitle's own timing, by its id: {offset (ms), scale, used}
   };
   const prefs = (() => {
@@ -129,7 +129,7 @@
     joined: false, hls: null, streamId: null, primary: '', secondary: '',
     bufferingSent: false, waitTimer: null, loadStartedAt: 0, noDataSince: 0, noDataSent: null, manifestFails: 0, dragging: false, isHost: false, canLibrary: false, libraryConfigured: false, canChangeMedia: true, cohost: null, autoplayBlocked: false,
     torrent: null, downloadThrottled: false, gateWaiting: [], gateApproved: false, forceMicOff: false, forceCamOff: false,
-    palette: ['#ff6b6b', '#4dabf7', '#51cf66', '#fcc419', '#cc5de8', '#ff922b', '#22b8cf', '#f06595'],
+    palette: ['#4C9AFF', '#7FB8FF', '#ff6b6b', '#51cf66', '#fcc419', '#cc5de8', '#ff922b', '#22b8cf', '#f06595'],
     penMode: false, eraser: false, iceServers: [], hevcFailed: false, hevcStreamFailed: null, sentHevc: null,
   };
 
@@ -325,7 +325,7 @@
       }
       case 'members':
         S.members = msg.members || []; for (const m of S.members) if (m.net) netSpeed.set(m.id, m.net);
-        onMembers(); renderMembers(); renderCenter(); renderScreen();
+        onMembers(); renderMembers(); renderMemberPanel(); renderCenter(); renderScreen();
         if (!el.joinOverlay.hidden) renderLook();
         break;
       case 'screen': onScreen(msg); break;
@@ -3600,7 +3600,7 @@
       if (note) { note.hidden = !isLocked; note.textContent = t('set_locked'); }
     }
     el.newKeyBtn.disabled = data.keyLocked;
-    renderGateSettings(data.gate);
+    renderGateSettings(data.gate); el.addonsToggle.checked = data.values.addons === 'on';
     el.settingsWarn.textContent = t(!data.canRestart ? 'settings_no_restart' : data.mediaOpen ? 'settings_restart_media' : 'settings_restart');
     el.settingsWarn.hidden = false;
     renderDirs();
@@ -3641,6 +3641,11 @@
   // (except a revoke, which is the point of that button).
   function renderGateSettings (gate) {
     if (!gate) return;
+    el.gateSummary.textContent = t('share_gate', {
+      room: t(gate.roomType === 'short' ? 'room_short_short' : 'room_long_short'),
+      approval: t(gate.approval ? 'approval_state_on' : 'approval_state_off'),
+      max: gate.maxMembers,
+    });
     SH.gate = gate;
     setRadio('roomType', gate.roomType);
     $('#roomTtl').value = gate.ttl;
@@ -3724,7 +3729,7 @@
       bufferWait: radio('bufferWait') || 'wait',
       libraryDirs: SH.dirs, mediaControl: radio('mediaControl'), port: Number(el.port.value) || 0,
       torrentUploadLimit: Math.max(0, Number(el.torrentUploadLimit.value) || 0), iceServers: el.iceServers.value,
-      osApiKey: el.osApiKey.value.trim(), osUsername: el.osUsername.value.trim(),
+      osApiKey: el.osApiKey.value.trim(), osUsername: el.osUsername.value.trim(), addons: el.addonsToggle.checked ? 'on' : 'off',
     };
     if (el.osPassword.value) body.osPassword = el.osPassword.value;
     else if (!body.osUsername) body.osPassword = ''; // no account: forget its password too
@@ -3812,6 +3817,14 @@
   }
 
   el.settingsBtn.addEventListener('click', openSettings);
+  el.addonsToggle.addEventListener('change', async () => {
+    try {
+      const res = await api('/api/addons/enabled', { json: { enabled: el.addonsToggle.checked } });
+      el.addonsToggle.checked = !!res.enabled;
+      B.started = false;
+      await loadAddons();
+    } catch (err) { toast(errorText(err), 'error'); el.addonsToggle.checked = !el.addonsToggle.checked; }
+  });
   el.settingsClose.addEventListener('click', closeSettings);
   el.settingsCancel.addEventListener('click', closeSettings);
   el.settingsOverlay.addEventListener('mousedown', (e) => { if (e.target === el.settingsOverlay) closeSettings(); });
@@ -3938,12 +3951,16 @@
   const typeName = (type) => t(type === 'series' ? 'type_series' : 'type_movie');
   const catKey = (c) => `${c.addon}|${c.type}|${c.id}`;
   const query = (params) => new URLSearchParams(params).toString();
-  const metaLine = (m) => [m.year, typeName(m.type), m.rating ? `★ ${m.rating}` : '', m.runtime]
+  const metaLine = (m) => [m.year, typeName(m.type), m.rating ? `${m.rating}/10` : '', m.runtime]
     .filter(Boolean).join(' · ');
 
   async function loadAddons () {
     try {
       const data = await api('/api/addons');
+      B.enabled = !!data.enabled;
+      el.browseCard.hidden = !B.enabled;
+      el.addonSubs.hidden = !B.enabled;
+      if (!B.enabled) { B.addons = []; B.catalogs = []; renderCatalogs(); renderAddons(); return; }
       B.addons = data.addons || [];
       B.canEdit = !!data.canEdit;
       B.catalogs = B.addons.flatMap((a) => (a.catalogs || []).map((c) => ({ ...c, addonName: a.name })));
@@ -4624,19 +4641,26 @@
   }
   function chatLine (msg) {
     const li = document.createElement('li');
-    li.className = 'chat-msg';
+    const own = msg.from === S.clientId;
+    li.className = 'chat-msg' + (own ? ' own' : '');
     li.style.setProperty('--c', msg.color || '#ffffff');
+    const avatar = document.createElement('span');
+    avatar.className = 'chat-avatar';
+    avatar.textContent = (msg.name || '?').trim().slice(0, 1).toUpperCase();
+    const bubble = document.createElement('span');
+    bubble.className = 'chat-bubble';
     const name = document.createElement('b');
     name.textContent = msg.name;
     const text = document.createElement('span');
     text.append(...chatPieces(msg.text));
-    li.append(name, text);
+    bubble.append(name, text);
+    li.append(avatar, bubble);
     li.title = new Date(msg.ts).toLocaleTimeString(prefs.uiLang, { hour: '2-digit', minute: '2-digit' });
     return li;
   }
   function setChatHistory (messages) {
     CHAT.messages = Array.isArray(messages) ? messages.slice(-CHAT_KEEP) : [];
-    el.chatLog.replaceChildren(...CHAT.messages.map(chatLine));
+    el.chatLog.replaceChildren(...CHAT.messages.map(chatLine)); el.panelChatLog.replaceChildren(...CHAT.messages.map(chatLine));
     el.chatLog.scrollTop = el.chatLog.scrollHeight;
   }
   const chatDocked = () => el.chatBox.parentNode === el.chatDock;
@@ -4670,7 +4694,7 @@
       el.chatPeek.replaceChildren();
       el.chatLog.scrollTop = el.chatLog.scrollHeight;
     }
-    el.chatBtn.classList.toggle('on', open);
+    el.chatBtn.classList.toggle('on', prefs.chatBubbles !== false); el.chatQuickForm.hidden = prefs.chatBubbles === false; el.stage.classList.toggle('chat-bubbles-off', prefs.chatBubbles === false);
     el.chatBadge.hidden = !CHAT.unread;
     el.chatBadge.textContent = CHAT.unread > 99 ? '99+' : String(CHAT.unread);
     el.stage.classList.toggle('chat-unread', CHAT.unread > 0); // the dot while the controls are hidden
@@ -4684,15 +4708,21 @@
     log.appendChild(chatLine(msg));
     while (log.children.length > CHAT.messages.length) log.firstChild.remove();
     const own = msg.from === S.clientId;
+    el.panelChatLog.appendChild(chatLine(msg));
+    while (el.panelChatLog.children.length > CHAT.messages.length) el.panelChatLog.firstChild.remove();
+    el.panelChatLog.scrollTop = el.panelChatLog.scrollHeight;
     if (atEnd || own) log.scrollTop = log.scrollHeight;
+    if (prefs.chatBubbles !== false) {
+      const node = chatLine(msg);
+      el.chatPeek.appendChild(node);
+      while (el.chatPeek.children.length > CHAT_PEEK_MAX) el.chatPeek.firstChild.remove();
+      setTimeout(() => { node.classList.add('gone'); setTimeout(() => node.remove(), 400); }, CHAT_PEEK_MS);
+      if (!own && !chatSeen()) { CHAT.unread += 1; renderChat(); }
+      return;
+    }
     if (own || chatSeen()) return;
     CHAT.unread += 1;
     renderChat();
-    if ((chatOpen() || AP.on) && !chatDocked()) return; // the panel is open, only the corner box hides it
-    const node = chatLine(msg);
-    el.chatPeek.appendChild(node);
-    while (el.chatPeek.children.length > CHAT_PEEK_MAX) el.chatPeek.firstChild.remove();
-    setTimeout(() => { node.classList.add('gone'); setTimeout(() => node.remove(), 400); }, CHAT_PEEK_MS);
   }
   function setChat (open) {
     if (open && AP.on) { AP.on = false; placeChat(); } // back to the chat tab
@@ -4706,7 +4736,29 @@
       el.chatInput.blur(); // the keys are the player's again
     }
   }
-  el.chatBtn.addEventListener('click', () => setChat(AP.on || !chatOpen()));
+  el.chatBtn.addEventListener('click', () => {
+    if (AP.on) { setChat(true); return; }
+    prefs.chatBubbles = prefs.chatBubbles === false; savePrefs();
+    if (prefs.chatBubbles) { CHAT.unread = 0; el.chatPeek.replaceChildren(); }
+    renderChat();
+  });
+  el.chatQuickForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = el.chatQuickInput.value.trim();
+    if (!text) return;
+    if (!S.connected) { toast(t('chat_offline'), 'error'); return; }
+    send({ type: 'chat', text });
+    el.chatQuickInput.value = '';
+    el.chatQuickInput.blur(); // back to watching
+  });
+  el.chatQuickInput.addEventListener('focus', () => document.body.classList.add('kb-open'));
+  el.chatQuickInput.addEventListener('blur', () => document.body.classList.remove('kb-open'));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => {
+      const kb = window.innerHeight - window.visualViewport.height;
+      document.documentElement.style.setProperty('--kb', `${Math.max(0, kb)}px`);
+    });
+  }
   el.chatClose.addEventListener('click', () => (AP.on ? closeAlign() : setChat(false)));
   el.chatInput.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
@@ -4728,6 +4780,43 @@
   new MutationObserver(() => { if (chatSeen() && CHAT.unread) renderChat(); })
     .observe(el.stage, { attributes: true, attributeFilter: ['class'] });
   placeChat();
+
+
+  // ---------------------------------------------------------------- unified panel + settings groups
+  // The old bottom cards live in one panel under the stage: pick / subtitles /
+  // share / people. Sections keep their ids, so every existing binding works.
+  function showPanel (name) {
+    prefs.panelTab = name; savePrefs();
+    document.querySelectorAll('.panel-tab').forEach((b) => b.classList.toggle('on', b.dataset.panel === name));
+    document.querySelectorAll('.panel-pane').forEach((p) => { p.hidden = p.dataset.pane !== name; });
+  }
+  function initPanel () {
+    const pane = (n) => document.querySelector(`.panel-pane[data-pane="${n}"]`);
+    pane('share').appendChild(el.shareCard);
+    pane('subs').appendChild(el.subsCard);
+    document.querySelectorAll('.panel-tab').forEach((b) =>
+      b.addEventListener('click', () => { showPanel(b.dataset.panel); setPanelOpen(true); }));
+    el.panelToggle.addEventListener('click', () => setPanelOpen(!prefs.panelOpen));
+    showPanel(prefs.panelTab || 'pick');
+    setPanelOpen(prefs.panelOpen !== false);
+  }
+  function setPanelOpen (open) {
+    prefs.panelOpen = open; savePrefs();
+    el.panelBody.hidden = !open;
+    el.panel.classList.toggle('collapsed', !open);
+    el.panelToggle.textContent = t(open ? 'panel_collapse' : 'panel_expand');
+  }
+  function showSettingsGroup (name) {
+    document.querySelectorAll('.settings-tab').forEach((b) => b.classList.toggle('on', b.dataset.setgroup === name));
+    el.settingsForm.querySelectorAll('[data-setgroup]').forEach((n) => {
+      if (n.classList.contains('settings-tab')) return;
+      n.hidden = n.dataset.setgroup !== name;
+    });
+  }
+  document.querySelectorAll('.settings-tab').forEach((b) =>
+    b.addEventListener('click', () => showSettingsGroup(b.dataset.setgroup)));
+  showSettingsGroup('room');
+  initPanel();
 
   // ---------------------------------------------------------------- aligning a subtitle by hand
   // "Hizala" beside a chosen subtitle's offset opens a panel in the chat's box, as its second
@@ -5125,7 +5214,7 @@
     }
   }
   setInterval(() => { if (W.open) tickWait(); }, 1000);
-  const okLine = (text, extra) => h('div', { class: 'setup-check ok' }, h('span', { class: 'big-ok' }, '✓'), h('span', {}, text), extra);
+  const okLine = (text, extra) => h('div', { class: 'setup-check ok' }, h('span', { class: 'big-ok' }, ''), h('span', {}, text), extra);
   const extLink = (text, href, primary) => h('a', { class: primary ? 'button primary' : 'button', href, target: '_blank', rel: 'noopener' }, text);
   const isWindows = /Windows/.test(navigator.userAgent);
 
@@ -5290,7 +5379,7 @@
       h('p', { class: 'hint' }, t('setup_addons_more'))];
   }
   function viewDone () {
-    const line = (ok, text) => h('li', { class: ok ? '' : 'no' }, h('b', {}, ok ? '✓' : '–'), text);
+    const line = (ok, text) => h('li', { class: ok ? '' : 'no' }, h('b', {}, ok ? '' : '–'), text);
     const d = W.data;
     return [h('h3', {}, t('setup_done_title')),
       h('ul', { class: 'setup-summary' },
@@ -5383,7 +5472,7 @@
       ['#friendRow:not([hidden]) #friendLink', 'tour_link'],
       ['#setupBtn', 'tour_setup'],
       ['#settingsBtn', 'tour_settings'],
-      ['#browseCard', 'tour_browse'],
+      ['#panel', 'tour_browse'],
       ['#mediaCard', 'tour_film'],
       ['#subsCard', 'tour_subs'],
       ['#stage', 'tour_stage'],
@@ -5512,7 +5601,7 @@
     }
     el.gateAsks.hidden = !el.gateAsks.children.length;
     el.gateBadge.hidden = !el.gateAsks.children.length;
-    el.gateBadge.textContent = String(el.gateAsks.children.length);
+    el.gateBadge.textContent = String(el.gateAsks.children.length); renderMemberPanel();
   }
   function onForceAv (msg) {
     if (msg.mic && !S.forceMicOff) toast(t('force_mic_notice'), 'error');
@@ -5620,7 +5709,7 @@
 
   // ---------------------------------------------------------------- rendering
   function renderAll () {
-    renderControls(); renderMembers(); renderMediaPanel(); renderTracks(); renderSubStyle(); renderCenter();
+    renderControls(); renderMembers(); renderMemberPanel(); renderMediaPanel(); renderTracks(); renderSubStyle(); renderCenter();
     renderToolbar(); renderVoice(); renderCams(); renderCatalogs(); renderAddons(); renderShare();
     if (ST.list.length) { renderStreamTools(); renderStreams(); }
     renderAi();
@@ -5650,7 +5739,7 @@
     if (!roomRunning()) el.stage.classList.remove('idle');
   }
 
-  const MIC_OFF_ICON = '<svg class="mic-off" viewBox="0 0 24 24"><path d="M19 11h-1.7c0 .7-.2 1.4-.4 2l1.2 1.3c.6-1 .9-2.1.9-3.3zm-4 .2V5a3 3 0 0 0-6 0v.2zM4.3 3 3 4.3l6 6v.7a3 3 0 0 0 3.7 2.9l1.6 1.7c-.7.3-1.5.5-2.3.5-2.8 0-5.3-2.1-5.3-5.1H5c0 3.4 2.7 6.2 6 6.7V21h2v-3.3c.9-.1 1.8-.4 2.5-.9l4.2 4.2 1.3-1.3z"/></svg>';
+  const MIC_OFF_ICON = '<svg class="mic-off line" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M4 4l16 16"/></svg>';
   function renderMembers () {
     el.members.replaceChildren();
     const shown = S.members.slice(0, 6);
@@ -5695,6 +5784,55 @@
     }
   }
 
+  function renderMemberPanel () {
+    el.memberList.replaceChildren();
+    for (const m of S.members) {
+      const row = document.createElement('div');
+      row.className = 'member-row';
+      const avatar = document.createElement('span');
+      avatar.className = 'avatar';
+      avatar.textContent = (m.name || '?').trim().slice(0, 1).toUpperCase();
+      if (m.color) avatar.style.setProperty('--c', m.color);
+      const label = document.createElement('span');
+      label.className = 'member-row-name';
+      const role = m.host ? t('role_host') : m.cohost ? t('role_cohost') : '';
+      label.textContent = m.name + (m.id === S.clientId ? ` (${t('you')})` : '') + (role ? ` · ${role}` : '');
+      row.append(avatar, label);
+      if (S.isHost && !m.host) {
+        for (const [key, fn] of [
+          [m.cohost ? 'grant_revoke' : 'grant_give', () => send({ type: 'grant', to: m.id, value: !m.cohost })],
+          ['peer_kick', () => send({ type: 'kick', to: m.id })],
+          ['peer_kick_ban', () => send({ type: 'kick', to: m.id, ban: true })],
+        ]) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'ghost'; b.textContent = t(key);
+          b.addEventListener('click', fn);
+          row.appendChild(b);
+        }
+      }
+      el.memberList.appendChild(row);
+    }
+    // approval queue mirrors the stage cards
+    el.pendingList.replaceChildren();
+    const waiting = amTrusted() ? S.gateWaiting : [];
+    el.pendingHead.hidden = !waiting.length;
+    for (const w of waiting) {
+      const row = document.createElement('div');
+      row.className = 'member-row';
+      const label = document.createElement('span');
+      label.className = 'member-row-name';
+      label.textContent = t('gate_ask', { name: w.name });
+      row.appendChild(label);
+      for (const [key, cls, allow] of [['gate_deny', 'ghost', false], ['gate_approve', 'primary', true]]) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = cls; b.textContent = t(key);
+        b.addEventListener('click', () => send({ type: 'gate_answer', viewer: w.viewer, allow }));
+        row.appendChild(b);
+      }
+      el.pendingList.appendChild(row);
+    }
+  }
+
   function renderCenter () {
     let text = '';
     let clickable = false;
@@ -5728,7 +5866,7 @@
     el.mediaLockHint.hidden = S.canChangeMedia;
     el.closeMedia.hidden = !S.media || !S.canChangeMedia;
     el.osOff.hidden = S.osEnabled;
-    el.addonSubs.hidden = !(S.media && S.media.content);
+    el.addonSubs.hidden = !(B.enabled && S.media && S.media.content);
     el.filmTitle.textContent = S.media ? S.media.title : '';
     renderMediaInfo();
     renderNext();
@@ -5833,7 +5971,7 @@
     const alone = /^#\d+$/.test(track.label) && S.tracks.filter((tr) => tr.source === 'embedded' && tr.lang === track.lang).length === 1;
     const plain = track.source === 'embedded' && (alone || [name, said(track.lang)].some((n) => n && n.toLowerCase() === String(track.label).toLowerCase()));
     const label = track.source !== 'embedded' ? track.label : plain ? t('subs_embedded') : `${t('subs_embedded')} · ${track.label}`;
-    return `${name} · ${label}${track.source === 'aligned' ? ` · ${t('subs_aligned')}` : ''}${track.hashMatch ? ' ✓' : ''}`;
+    return `${name} · ${label}${track.source === 'aligned' ? ` · ${t('subs_aligned')}` : ''}${track.hashMatch ? ' · hash' : ''}`;
   }
 
   function renderTracks () {
@@ -6129,7 +6267,7 @@
 
   // ---- zh.12 UI: empty-state pick, drawing entry, subtitle quick menu, QR fold ----
   el.emptyPick.addEventListener('click', () => {
-    document.querySelector('#browseCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    showPanel('pick'); setPanelOpen(true); el.panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   el.toolbarToggle.addEventListener('click', () => {
     el.toolbar.hidden = !el.toolbar.hidden;

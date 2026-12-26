@@ -36,7 +36,7 @@ button, input, select { font: inherit; color: inherit; }
   background: var(--c, var(--muted)); vertical-align: 1px;
 }
 .member.me { border-color: var(--c, var(--accent)); }
-.member.buffering::after { content: " ⏳"; }
+.member.buffering::after { content: ''; }
 .conn { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
 .conn.connected { background: var(--ok); }
 .conn.disconnected { background: var(--danger); }
@@ -917,7 +917,7 @@ a.button.primary { background: var(--accent); color: var(--accent-ink); border-c
 .setup-steps { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
 .setup-steps li { display: flex; align-items: center; gap: 4px; padding: 2px 8px 2px 4px; border-radius: 99px; background: var(--panel-2); }
 .setup-steps li::before { content: attr(data-n); display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--line); font-size: 11px; }
-.setup-steps li.done::before { content: '✓'; background: var(--ok); color: #08140d; }
+.setup-steps li.done::before { content: ''; background: var(--ok); color: #08140d; }
 .setup-steps li.now { color: var(--text); background: var(--accent-soft); }
 .setup-steps li.now::before { background: var(--accent); color: var(--accent-ink); }
 .setup-steps li.skipped { opacity: .45; }
@@ -1188,4 +1188,61 @@ input:not([type=range]):not([type=file]), select, button, a.button { border-radi
 @media (prefers-reduced-motion: reduce) {
   .breath-dot, .member.buffering::after { animation: none; }
   .controls, .toolbar-toggle { transition: none; }
+}
+
+/* ---- zh.13: unified panel, chat bubbles, settings groups, logo ---- */
+.logo-mark { width: 30px; height: 30px; vertical-align: -8px; margin-right: 8px; }
+.join-logo { width: 72px; height: 72px; display: block; margin: 0 auto 10px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.panel-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.panel-tab, .settings-tab { border: 1px solid transparent; background: transparent; color: var(--muted); padding: 7px 14px; border-radius: 999px; cursor: pointer; }
+.panel-tab.on, .settings-tab.on { background: rgba(76,154,255,.16); color: var(--accent); border-color: rgba(76,154,255,.45); }
+.panel-body { padding: 14px; }
+.panel-pane { display: grid; gap: 14px; }
+.panel-pane .card { border: 0; padding: 0; background: transparent; }
+.panel.collapsed .panel-head { border-bottom: 0; }
+.member-list { display: grid; gap: 8px; }
+.member-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; flex-wrap: wrap; }
+.member-row-name { flex: 1; min-width: 120px; }
+.member-row .avatar, .chat-avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--c, var(--accent)); color: #08121f; font-weight: 700; flex: none; }
+.panel-chat-log { max-height: 320px; padding: 4px; }
+/* chat bubbles: own right blue, others left dark, avatar + name */
+.chat-msg { display: flex; gap: 8px; align-items: flex-end; }
+.chat-msg.own { flex-direction: row-reverse; }
+.chat-bubble { display: grid; gap: 1px; max-width: 82%; padding: 7px 11px; border-radius: 14px 14px 14px 4px; background: var(--panel-2); border: 1px solid var(--line); }
+.chat-msg.own .chat-bubble { background: var(--accent); color: var(--accent-ink); border-color: transparent; border-radius: 14px 14px 4px 14px; }
+.chat-msg.own .chat-bubble b { color: var(--accent-ink); }
+.chat-peek .chat-msg { background: transparent; border: 0; box-shadow: none; padding: 0; }
+.chat-peek .chat-bubble { background: rgba(13,20,32,.82); backdrop-filter: blur(12px); }
+.chat-peek .chat-msg.own .chat-bubble { background: rgba(76,154,255,.92); }
+.chat-peek { bottom: 148px; } /* above the quick input and controls, clear of subtitles */
+.stage.idle .chat-peek { bottom: 76px; }
+.chat-btn.on { background: rgba(76,154,255,.22); color: var(--accent); }
+.chat-quick { position: absolute; z-index: 9; left: 12px; right: 12px; bottom: 84px; }
+.chat-quick input { width: 100%; padding: 10px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.18); background: rgba(10,14,22,.45); backdrop-filter: blur(14px); color: #fff; outline: none; }
+.chat-quick input:focus { border-color: var(--accent); background: rgba(10,14,22,.72); }
+.stage.idle .chat-quick { opacity: 0; pointer-events: none; }
+.stage.idle .chat-quick:focus-within { opacity: 1; pointer-events: auto; }
+.chat-quick { transition: opacity .25s ease; }
+.stage.mini .chat-quick { display: none; }
+body.kb-open .stage-wrap { transform: translateY(calc(var(--kb, 0px) * -0.35)); }
+.toolbar .tool svg.line, svg.line { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.toolbar .tool { color: #e8edf5; }
+.toolbar .tool.active { background: rgba(76,154,255,.22); color: var(--accent); }
+.toolbar .tool .dot { background: var(--me, var(--accent)); }
+.settings-nav { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 10px; }
+.gate-summary { color: var(--accent); }
+.setup-steps li.done::before { content: ''; }
+.big-ok::before { content: ''; display: inline-block; width: 10px; height: 6px; border-left: 3px solid var(--ok); border-bottom: 3px solid var(--ok); transform: rotate(-45deg); }
+.member.buffering::after { content: ''; }
+@media (max-width: 640px) {
+  .panel { border-radius: 14px 14px 0 0; }
+  .panel-body { max-height: 62dvh; overflow-y: auto; }
+  .chat-peek { bottom: 138px; width: 78%; }
+  .chat-quick { bottom: 76px; left: 8px; right: 8px; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .layout { grid-template-columns: minmax(0,1fr) 340px; align-items: start; }
+  .panel { position: sticky; top: 56px; max-height: calc(100dvh - 64px); overflow-y: auto; }
 }
