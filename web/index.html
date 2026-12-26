@@ -32,6 +32,7 @@
         <div class="sub secondary" id="subSecondary" hidden></div>
         <div class="sub primary" id="subPrimary" hidden></div>
       </div>
+      <canvas class="ass-fx" id="assCanvas" hidden></canvas>
       <div class="empty" id="empty"><p data-i18n="no_media"></p></div>
       <canvas class="draw" id="drawCanvas"></canvas>
       <div class="cursors" id="cursors"></div>
@@ -333,6 +334,7 @@
           <div class="offset-rows" id="offsetRows"></div>
           <p class="hint" data-i18n="offset_hint"></p>
         </div>
+        <label class="field check" id="assFxField" hidden><input type="checkbox" id="assFx"> <span data-i18n="subs_ass_fx"></span></label>
         <div class="grid2">
           <label class="field"><span data-i18n="subs_size"></span><input type="range" id="sizeRange" min="60" max="200" step="5"></label>
           <label class="field"><span data-i18n="subs_position"></span><input type="range" id="bottomRange" min="2" max="40" step="1"></label>

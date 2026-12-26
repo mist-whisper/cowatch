@@ -74,6 +74,8 @@ html.stage-fill, html.stage-fill body { overflow: hidden; }
 .stage:fullscreen .sub.primary, .stage.fill .sub.primary { font-size: calc(clamp(20px, 3vw, 54px) * var(--sub-scale)); }
 .stage:fullscreen .sub.secondary, .stage.fill .sub.secondary { font-size: calc(clamp(16px, 2.2vw, 40px) * var(--sub-scale)); }
 
+.ass-fx { position: absolute; z-index: 2; pointer-events: none; }
+.stage.sharing .ass-fx { display: none; }
 .empty { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); pointer-events: none; }
 .center-msg {
   position: absolute; z-index: 5; top: 50%; left: 50%; transform: translate(-50%, -50%);

@@ -6,7 +6,7 @@
 (() => {
   const $ = (sel) => document.querySelector(sel);
   const el = {
-    video: $('#video'), stage: $('#stage'), subPrimary: $('#subPrimary'), subSecondary: $('#subSecondary'),
+    video: $('#video'), stage: $('#stage'), subPrimary: $('#subPrimary'), subSecondary: $('#subSecondary'), assCanvas: $('#assCanvas'),
     empty: $('#empty'), centerMsg: $('#centerMsg'), controls: $('#controls'), seekBar: $('#seekBar'),
     produced: $('#produced'), playBtn: $('#playBtn'), backBtn: $('#backBtn'), fwdBtn: $('#fwdBtn'), tapSeek: $('#tapSeek'),
     timeLabel: $('#timeLabel'), muteBtn: $('#muteBtn'), volume: $('#volume'), fsBtn: $('#fsBtn'),
@@ -21,7 +21,7 @@
     peerStopShare: $('#peerStopShare'), mediaLockHint: $('#mediaLockHint'),
     mediaInfo: $('#mediaInfo'), torrentInfo: $('#torrentInfo'), closeMedia: $('#closeMedia'),
     torrentTools: $('#torrentTools'), torrentClean: $('#torrentClean'), torrentFolder: $('#torrentFolder'),
-    primarySel: $('#primarySel'), secondarySel: $('#secondarySel'), offsetField: $('#offsetField'), offsetRows: $('#offsetRows'),
+    primarySel: $('#primarySel'), secondarySel: $('#secondarySel'), assFxField: $('#assFxField'), assFx: $('#assFx'), offsetField: $('#offsetField'), offsetRows: $('#offsetRows'),
     sizeRange: $('#sizeRange'), bottomRange: $('#bottomRange'), searchForm: $('#searchForm'),
     searchLangs: $('#searchLangs'), osOff: $('#osOff'), uploadForm: $('#uploadForm'), subFile: $('#subFile'),
     subLang: $('#subLang'), trackList: $('#trackList'), joinOverlay: $('#joinOverlay'), joinForm: $('#joinForm'),
@@ -88,7 +88,7 @@
   const PREFS_KEY = 'cowatch.prefs.v1';
   const DEFAULT_PREFS = {
     name: '', uiLang: 'zh', primaryLang: '', secondaryLang: '',
-    fontSize: 100, bottom: 8, searchLangs: '', volume: 1, muted: false, color: '', sfx: true,
+    fontSize: 100, bottom: 8, assFx: true, searchLangs: '', volume: 1, muted: false, color: '', sfx: true,
     micDevice: '', duck: true, peerVolume: {}, micHintShown: false, camDevice: '', showSelf: true, showCams: true,
     camCorner: 'tr', camsSmall: false, camBox: null, browseCatalog: '', chatDock: true, eraseWhole: false, screenQuality: 'auto',
     align: {}, // each subtitle's own timing, by its id: {offset (ms), scale, used}
@@ -1087,7 +1087,9 @@
       PIP.win = null;
       renderMini();
       placeChat();
+      syncAssFx();
     });
+    syncAssFx();
     win.requestAnimationFrame(pipFrame);
   }
   // The browser pauses a video moved to another document; a running room carries on at once.
@@ -2812,6 +2814,92 @@
     node.hidden = !text;
   }
 
+  // ---- ASS effects (JASSUB/libass in the browser): the primary subtitle as authored --
+  // positioning, fades, karaoke, embedded fonts. The plain-text layer stays the fallback:
+  // no WASM/OffscreenCanvas, a renderer error, or the picture-in-picture window all land
+  // back on it, so subtitles never just vanish.
+  const ASSFX = { inst: null, trackId: '', ready: false, failed: new Set(), token: 0 };
+  const assTrack = () => S.tracks.find((tr) => tr.id === S.primary && tr.format === 'ass');
+  const assSupported = () => typeof WebAssembly === 'object' && typeof Worker === 'function'
+    && typeof OffscreenCanvas === 'function';
+  const assActive = () => !!(ASSFX.inst && ASSFX.ready && ASSFX.trackId === S.primary && !PIP.win);
+  function renderAssFxField () {
+    el.assFxField.hidden = !assTrack();
+    el.assFx.checked = !!prefs.assFx;
+  }
+  async function syncAssFx () {
+    renderAssFxField();
+    const track = assTrack();
+    const want = !!(track && prefs.assFx && assSupported() && !ASSFX.failed.has(track.id));
+    if (!want || ASSFX.trackId !== track.id) {
+      if (ASSFX.inst) { const old = ASSFX.inst; ASSFX.inst = null; ASSFX.ready = false; old.destroy().catch(() => {}); }
+      ASSFX.trackId = '';
+      el.assCanvas.hidden = true;
+    }
+    if (!want || ASSFX.inst) return;
+    const token = ++ASSFX.token;
+    ASSFX.trackId = track.id;
+    try {
+      const { default: JASSUB } = await import('./vendor/jassub/jassub.js');
+      if (token !== ASSFX.token) return;
+      const base = new URL('./vendor/jassub/', document.baseURI).href;
+      // The wasm binary ships base64-encoded (the push tooling here is text-only);
+      // decode it to a blob URL once. Replace with the plain .wasm when possible.
+      if (!ASSFX.wasmUrl) {
+        const b64 = await (await fetch(`${base}jassub-worker.wasm.b64`)).text();
+        const bytes = Uint8Array.from(atob(b64.replace(/\s/g, '')), (c) => c.charCodeAt(0));
+        ASSFX.wasmUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/wasm' }));
+        const font64 = await (await fetch(`${base}default.woff2.b64`)).text();
+        const fontBytes = Uint8Array.from(atob(font64.replace(/\s/g, '')), (c) => c.charCodeAt(0));
+        ASSFX.defaultFontUrl = URL.createObjectURL(new Blob([fontBytes], { type: 'font/woff2' }));
+      }
+      if (token !== ASSFX.token) return;
+      const inst = new JASSUB({
+        canvas: el.assCanvas,
+        subUrl: `/api/subtitles/${track.id}.ass`,
+        workerUrl: `${base}worker.js`,
+        wasmUrl: ASSFX.wasmUrl,
+        modernWasmUrl: ASSFX.wasmUrl,
+        wasmWorkerUrl: `${base}jassub-worker.js`,
+        modernWasmWorkerUrl: `${base}jassub-worker.js`,
+        availableFonts: { 'liberation sans': ASSFX.defaultFontUrl },
+        fonts: (track.fonts || []).map((name) => `/api/subtitles/${track.id}/fonts/${encodeURIComponent(name)}`),
+        queryFonts: false,
+      });
+      ASSFX.inst = inst;
+      await inst.ready;
+      if (token !== ASSFX.token) { inst.destroy().catch(() => {}); return; }
+      ASSFX.ready = true;
+      el.assCanvas.hidden = false;
+    } catch (err) {
+      console.warn('ASS effects unavailable, plain text instead', err);
+      ASSFX.failed.add(track.id);
+      if (ASSFX.inst) ASSFX.inst.destroy().catch(() => {});
+      ASSFX.inst = null; ASSFX.ready = false; ASSFX.trackId = '';
+      el.assCanvas.hidden = true;
+    }
+  }
+  el.assFx.addEventListener('change', () => {
+    prefs.assFx = el.assFx.checked;
+    savePrefs();
+    syncAssFx();
+  });
+  function drawAssFx (g, film) {
+    if (!assActive()) { el.assCanvas.hidden = true; return false; }
+    el.assCanvas.hidden = false;
+    el.assCanvas.style.left = `${g.ox}px`;
+    el.assCanvas.style.top = `${g.oy}px`;
+    el.assCanvas.style.width = `${g.w}px`;
+    el.assCanvas.style.height = `${g.h}px`;
+    ASSFX.inst.manualRender({
+      expectedDisplayTime: performance.now(),
+      width: video.videoWidth || Math.round(g.w),
+      height: video.videoHeight || Math.round(g.h),
+      mediaTime: Math.max(0, subTime(S.primary, film)),
+    }).catch(() => {});
+    return true;
+  }
+
   async function ensureCues (trackId) {
     if (!trackId || S.cues.has(trackId)) return;
     S.cues.set(trackId, []);
@@ -2853,6 +2941,7 @@
     }
     ensureCues(S.primary);
     ensureCues(S.secondary);
+    syncAssFx();
     renderTracks();
     if (AS.list.length) renderAddonSubs(); // added and deleted ones change their buttons
     renderAi();
@@ -2870,6 +2959,7 @@
     }
     savePrefs();
     ensureCues(trackId);
+    syncAssFx();
     renderTracks();
     renderAll();
   }
@@ -5518,9 +5608,11 @@
     renderStrokes(now, g);
     if (S.media) {
       const film = filmTime();
-      setSubText(el.subPrimary, S.primary ? activeText(S.primary, subTime(S.primary, film)) : '');
+      const fx = drawAssFx(g, film);
+      setSubText(el.subPrimary, !fx && S.primary ? activeText(S.primary, subTime(S.primary, film)) : '');
       setSubText(el.subSecondary, S.secondary && S.secondary !== S.primary ? activeText(S.secondary, subTime(S.secondary, film)) : '');
     } else {
+      el.assCanvas.hidden = true;
       setSubText(el.subPrimary, '');
       setSubText(el.subSecondary, '');
     }

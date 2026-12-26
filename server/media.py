@@ -101,6 +101,7 @@ class ProbeInfo:
     video: dict
     audio: list[dict]
     subtitles: list[dict] = field(default_factory=list)  # the text subtitle streams in the file
+    attachments: list[dict] = field(default_factory=list)  # embedded files (fonts for ASS tracks)
 
     @property
     def video_codec(self) -> str:
@@ -144,6 +145,7 @@ async def probe(cfg: Settings, source: str, timeout: float = 180) -> ProbeInfo:
         audio=audios,
         subtitles=[s for s in streams if s.get("codec_type") == "subtitle"
                    and s.get("codec_name") in TEXT_SUBTITLE_CODECS],
+        attachments=[s for s in streams if s.get("codec_type") == "attachment"],
     )
 
 
@@ -175,6 +177,43 @@ async def extract_subtitles(cfg: Settings, source: str, streams: list[dict], tim
         if not texts and proc.returncode != 0:
             raise MediaError((proc.stderr or "ffmpeg failed").strip()[-300:])
         return texts
+
+
+FONT_EXTS = {".ttf", ".otf", ".ttc", ".woff", ".woff2"}
+
+
+async def extract_fonts(cfg: Settings, source: str, attachments: list[dict],
+                        timeout: float = 300) -> list[tuple[str, bytes]]:
+    """The font files embedded in the film's file, for ASS tracks that name them."""
+    wanted = []
+    for stream in attachments:
+        name = str((stream.get("tags") or {}).get("filename") or "")
+        if Path(name).suffix.lower() in FONT_EXTS:
+            wanted.append(name)
+    if not wanted:
+        return []
+    with tempfile.TemporaryDirectory(prefix="cowatch-fonts-") as tmp:
+        cmd = [cfg.ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+               "-dump_attachment:t", "", "-i", source, "-map", "0:v:0", "-frames:v", "1",
+               "-f", "null", "-"]
+        try:
+            await asyncio.to_thread(
+                lambda: subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                                       errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                                       cwd=tmp,
+                                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0))
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            return []
+        fonts = []
+        for name in wanted:
+            path = Path(tmp) / Path(name).name
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                continue
+            if 0 < len(data) <= 32 * 1024 * 1024:
+                fonts.append((Path(name).name, data))
+        return fonts
 
 
 def choose_audio(info: ProbeInfo, preferred: Optional[int] = None) -> Optional[dict]:

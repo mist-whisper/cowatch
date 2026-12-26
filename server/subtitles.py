@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import json
+import shutil
 import logging
 import re
 import time
@@ -70,6 +71,18 @@ def decode_bytes(data: bytes, lang: Optional[str] = None) -> str:
 
 
 Cue = tuple[float, float, str]
+
+# Track formats that keep their original file next to the plain-text cues, so the page can
+# render them as authored (ASS effects now; graphical formats like "pgs" later).
+RAW_FORMATS = {"ass"}
+
+
+def detect_format(text: str) -> Optional[str]:
+    """The raw format worth keeping, or None for plain-text-only subtitles."""
+    head = text[:8192].lower()
+    if "[script info]" in head or "[v4+ styles]" in head or "[v4 styles]" in head:
+        return "ass"
+    return None
 
 
 def parse_cues(text: str) -> list[Cue]:
@@ -140,11 +153,28 @@ class SubtitleStore:
         tmp.replace(path)
 
     def add(self, media_key: str, lang: str, label: str, source: str, cues: list[Cue],
-            extra: Optional[dict] = None) -> dict:
+            extra: Optional[dict] = None, raw: Optional[str] = None,
+            fonts: Optional[list[tuple[str, bytes]]] = None) -> dict:
         track_id = uuid.uuid4().hex[:10]
         folder = self._dir(media_key)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{track_id}.json").write_text(json.dumps(cues, ensure_ascii=False), encoding="utf-8")
+        extra = dict(extra or {})
+        fmt = detect_format(raw) if raw else None
+        if fmt in RAW_FORMATS:
+            (folder / f"{track_id}.{fmt}").write_text(raw, encoding="utf-8")
+            extra["format"] = fmt
+            names = []
+            for name, data in fonts or []:
+                safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name).name)[:80] or "font"
+                if safe in names:
+                    continue
+                font_dir = folder / f"{track_id}.fonts"
+                font_dir.mkdir(exist_ok=True)
+                (font_dir / safe).write_bytes(data)
+                names.append(safe)
+            if names:
+                extra["fonts"] = names
         track = {
             "id": track_id,
             "lang": lang,
@@ -152,7 +182,7 @@ class SubtitleStore:
             "source": source,
             "cues": len(cues),
             "created": int(time.time()),
-            **(extra or {}),
+            **extra,
         }
         tracks = self.list(media_key)
         tracks.append(track)
@@ -168,13 +198,40 @@ class SubtitleStore:
         except FileNotFoundError as exc:
             raise SubtitleError("unknown track") from exc
 
+    def raw(self, media_key: str, track_id: str) -> str:
+        if not re.fullmatch(r"[a-f0-9]{10}", track_id):
+            raise SubtitleError("bad track id")
+        track = self.find(media_key, id=track_id)
+        fmt = (track or {}).get("format")
+        if fmt not in RAW_FORMATS:
+            raise SubtitleError("no raw subtitle")
+        try:
+            return (self._dir(media_key) / f"{track_id}.{fmt}").read_text(encoding="utf-8")
+        except FileNotFoundError as exc:
+            raise SubtitleError("unknown track") from exc
+
+    def font(self, media_key: str, track_id: str, name: str) -> bytes:
+        if not re.fullmatch(r"[a-f0-9]{10}", track_id) or Path(name).name != name:
+            raise SubtitleError("bad font")
+        track = self.find(media_key, id=track_id)
+        if name not in ((track or {}).get("fonts") or []):
+            raise SubtitleError("unknown font")
+        try:
+            return (self._dir(media_key) / f"{track_id}.fonts" / name).read_bytes()
+        except FileNotFoundError as exc:
+            raise SubtitleError("unknown font") from exc
+
     def delete(self, media_key: str, track_id: str) -> bool:
         tracks = self.list(media_key)
         remaining = [t for t in tracks if t["id"] != track_id]
         if len(remaining) == len(tracks):
             return False
         self._write_index(media_key, remaining)
-        (self._dir(media_key) / f"{track_id}.json").unlink(missing_ok=True)
+        folder = self._dir(media_key)
+        (folder / f"{track_id}.json").unlink(missing_ok=True)
+        for fmt in RAW_FORMATS:
+            (folder / f"{track_id}.{fmt}").unlink(missing_ok=True)
+        shutil.rmtree(folder / f"{track_id}.fonts", ignore_errors=True)
         return True
 
     def find(self, media_key: str, **match) -> Optional[dict]:
