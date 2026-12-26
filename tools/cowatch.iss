@@ -18,20 +18,20 @@
 
 [Setup]
 AppId={{6E0C2B1A-5C7D-4F0E-9A3B-2D8C4F1E7A90}
-AppName=Co-Watch
+AppName=同映 CoWatch
 AppVersion={#AppVersion}
-AppPublisher=erkinavcii
-AppPublisherURL=https://github.com/erkinavcii/CoWatch
-AppSupportURL=https://github.com/erkinavcii/CoWatch/issues
+AppPublisher=mist-whisper
+AppPublisherURL=https://github.com/mist-whisper/cowatch
+AppSupportURL=https://github.com/mist-whisper/cowatch/issues
 DefaultDirName={localappdata}\Programs\CoWatch
-DefaultGroupName=Co-Watch
+DefaultGroupName=同映 CoWatch
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={#OutputDir}
 OutputBaseFilename=CoWatch-Setup-{#AppVersion}
 SetupIconFile={#IconFile}
 UninstallDisplayIcon={app}\CoWatch.exe
-UninstallDisplayName=Co-Watch
+UninstallDisplayName=同映 CoWatch
 Compression=lzma2/ultra64
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -55,11 +55,11 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdi
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Icons]
-Name: "{autoprograms}\Co-Watch"; Filename: "{app}\CoWatch.exe"
-Name: "{autodesktop}\Co-Watch"; Filename: "{app}\CoWatch.exe"; Tasks: desktopicon
+Name: "{autoprograms}\同映 CoWatch"; Filename: "{app}\CoWatch.exe"
+Name: "{autodesktop}\同映 CoWatch"; Filename: "{app}\CoWatch.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\CoWatch.exe"; Description: "{cm:LaunchProgram,Co-Watch}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\CoWatch.exe"; Description: "{cm:LaunchProgram,同映 CoWatch}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 ; with its children: the torrent helper, ffmpeg and the Tailscale link it started

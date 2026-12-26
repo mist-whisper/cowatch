@@ -40,7 +40,7 @@ TEXTS = {
            "failed": "Co-Watch остановился. Подробности: {log}"},
     "zh": {"open": "打开房间", "copy": "复制朋友链接", "settings": "设置", "quit": "退出",
            "copied": "链接已复制，发给朋友吧。", "no_link": "朋友链接还没有；看「分享」卡片。",
-           "failed": "Co-Watch 已停止。详情：{log}"},
+           "failed": "同映已停止。详情：{log}"},
 }
 
 
