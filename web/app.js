@@ -2842,7 +2842,9 @@
     try {
       const { default: JASSUB } = await import('./vendor/jassub/jassub.js');
       if (token !== ASSFX.token) return;
-      const base = new URL('./vendor/jassub/', document.baseURI).href;
+      // Static files live under /static while the page itself is at /, so this
+      // cannot be resolved against the page URL.
+      const base = '/static/vendor/jassub/';
       // The wasm binary ships base64-encoded (the push tooling here is text-only);
       // decode it to a blob URL once. Replace with the plain .wasm when possible.
       if (!ASSFX.wasmUrl) {
