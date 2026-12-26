@@ -46,6 +46,9 @@ class Gate:
         self.max_members = 8
         self.bans: dict[str, dict] = {}  # viewer cookie -> {name, at}
         self.cohosts: set[str] = set()  # viewer cookies the host trusted (co-hosts); survives restarts
+        # viewer cookie -> exempt from mute-all / playback lock. Only the host's "no"
+        # is stored: a co-host is exempt by default, the host may take it away per person.
+        self.cohost_exempt: dict[str, bool] = {}
         self.passes: dict[str, str] = {}  # sha256(pass token) -> viewer cookie
         self.waiting: dict[str, dict] = {}  # viewer cookie -> {name, since, reason, ip}
         self.pending: dict[str, bool] = {}  # approved, pass not picked up yet -> over capacity?
@@ -83,13 +86,16 @@ class Gate:
             self.passes = {str(k): str(v) for k, v in raw["passes"].items()}
         if isinstance(raw.get("cohosts"), list):
             self.cohosts = {str(v) for v in raw["cohosts"] if v}
+        if isinstance(raw.get("cohostExempt"), dict):
+            self.cohost_exempt = {str(k): bool(v) for k, v in raw["cohostExempt"].items()
+                                  if k and str(k) in self.cohosts}
 
     def save(self) -> None:
         data = {
             "roomType": self.room_type, "ttl": self.ttl, "expiresAt": self.expires_at,
             "approval": self.approval, "autoDissolve": self.auto_dissolve,
             "maxMembers": self.max_members, "bans": self.bans, "passes": self.passes,
-            "cohosts": sorted(self.cohosts),
+            "cohosts": sorted(self.cohosts), "cohostExempt": self.cohost_exempt,
         }
         tmp = self._path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -183,7 +189,22 @@ class Gate:
             self.cohosts.add(viewer)
         else:
             self.cohosts.discard(viewer)
+            self.cohost_exempt.pop(viewer, None)  # trusted again later: exempt by default again
         self.save()
+
+    def set_cohost_exempt(self, viewer: str, value: bool) -> None:
+        """The host decides whether a co-host is exempt from mute-all and the playback
+        lock. Approval rights stay either way. Persisted like the co-host list."""
+        if not viewer or viewer not in self.cohosts:
+            return
+        if value:
+            self.cohost_exempt.pop(viewer, None)  # the default needs no record
+        else:
+            self.cohost_exempt[viewer] = False
+        self.save()
+
+    def cohost_is_exempt(self, viewer: str) -> bool:
+        return viewer in self.cohosts and self.cohost_exempt.get(viewer, True)
 
     def is_banned(self, viewer: str) -> bool:
         return bool(viewer) and viewer in self.bans
@@ -192,6 +213,7 @@ class Gate:
         if viewer:
             self.bans[viewer] = {"name": name, "at": int(time.time())}
             self.cohosts.discard(viewer)  # banned is banned, co-host or not
+            self.cohost_exempt.pop(viewer, None)
             self.waiting.pop(viewer, None)
             self.pending.pop(viewer, None)
             self.revoke_passes(viewer)
@@ -226,6 +248,18 @@ class Gate:
         return [{"viewer": viewer, "name": e["name"], "reason": e["reason"],
                  "waitedS": int(now - e["since"])}
                 for viewer, e in sorted(self.waiting.items(), key=lambda kv: kv[1]["since"])]
+
+    def reset(self) -> None:
+        """Back to first-run: no co-hosts, bans, passes or waiting guests, defaults on.
+        The caller rotates the key; the file is rewritten from this state."""
+        self.room_type, self.ttl, self.expires_at = "long", "6h", None
+        self.approval = os.environ.get("JOIN_APPROVAL", "on").lower() != "off"
+        self.auto_dissolve = os.environ.get("AUTO_DISSOLVE", "on").lower() != "off"
+        self.max_members = 8
+        self.bans.clear(); self.cohosts.clear(); self.cohost_exempt.clear()
+        self.passes.clear(); self.waiting.clear(); self.pending.clear(); self.denied.clear()
+        self.empty_since = None
+        self.save()
 
     def public(self) -> dict:
         """What the settings page shows (host only; no tokens, no viewer cookies of passes)."""

@@ -115,6 +115,7 @@ class Room:
     def __init__(self) -> None:
         self.clients: dict[str, Client] = {}
         self.cohosts: set[str] = set()  # viewer cookies the host trusted with the film folders
+        self.cohost_exempt: dict[str, bool] = {}  # shared with the gate (persisted there)
         self.screen: Optional[str] = None  # client id of the one sharing their screen, one at a time
         self.share_asks: dict[str, float] = {}  # client id -> when they asked to share (monotonic)
         self.chat: deque[dict] = deque(maxlen=CHAT_HISTORY)  # the last chat messages, oldest first
@@ -126,7 +127,9 @@ class Room:
         self.loading = False  # server is restarting the stream
         self.paused_by: Optional[dict] = None  # {id, name} of who paused, for "Masha paused"
         self.seq = 0
-        self.playback_locked = False  # the host locked the controls: trusted hands only
+        self.playback_locked = False  # the host locked the controls: exempt hands only
+        self.mute_all = False  # room-wide mute: a switch, not a per-person state, so it
+        # holds with nobody else in the room and catches whoever joins next
 
     # ---- time -------------------------------------------------------------
     def waiting(self) -> list[str]:
@@ -220,6 +223,16 @@ class Room:
     def is_trusted(self, client: Client) -> bool:
         return client.host or self.is_cohost(client.viewer)
 
+    def is_exempt(self, client: Client) -> bool:
+        """Exempt from mute-all and the playback lock: the host always, a co-host
+        unless the host took the exemption away (approval rights stay)."""
+        return client.host or (self.is_cohost(client.viewer)
+                               and self.cohost_exempt.get(client.viewer, True))
+
+    def effective_force_mic(self, client: Client) -> bool:
+        """The mic ban that actually applies: their own, or the room-wide switch."""
+        return client.force_mic_off or (self.mute_all and not self.is_exempt(client))
+
     def approvers(self, exclude: Optional[Client] = None) -> list[Client]:
         """Who answers screen share requests: the host and co-hosts in the room."""
         return [c for c in self.clients.values() if c is not exclude and self.is_trusted(c)]
@@ -253,6 +266,7 @@ class Room:
             "waiting": self.waiting(),
             "pausedBy": None if self.playing else self.paused_by,
             "locked": self.playback_locked,
+            "muteAll": self.mute_all,
             "seq": self.seq,
         }
 
@@ -262,8 +276,9 @@ class Room:
             "members": [
                 {"id": c.id, "name": c.name, "color": c.color, "buffering": c.buffering,
                  "joined": c.joined, "mic": c.mic, "cam": c.cam, "animal": c.animal,
-                 "host": c.host, "cohost": self.is_cohost(c.viewer), "net": c.net,
-                 "forceMicOff": c.force_mic_off, "forceCamOff": c.force_cam_off}
+                 "host": c.host, "cohost": self.is_cohost(c.viewer),
+                 "exempt": self.is_exempt(c), "net": c.net,
+                 "forceMicOff": self.effective_force_mic(c), "forceCamOff": c.force_cam_off}
                 for c in self.clients.values()
             ],
         }

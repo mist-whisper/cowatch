@@ -15,7 +15,7 @@
     pathForm: $('#pathForm'), pathInput: $('#pathInput'), hostHint: $('#hostHint'),
     libraryBox: $('#libraryBox'), libraryHint: $('#libraryHint'), libraryFilter: $('#libraryFilter'),
     libraryList: $('#libraryList'), peerGrant: $('#peerGrant'), peerGrantHint: $('#peerGrantHint'), peerKick: $('#peerKick'), joinNotice: $('#joinNotice'),
-    screenVideo: $('#screenVideo'), screenTag: $('#screenTag'), shareAsks: $('#shareAsks'), gateAsks: $('#gateAsks'), gateNotice: $('#gateNotice'), lockBtn: $('#lockBtn'), muteAllBtn: $('#muteAllBtn'), peerKickBan: $('#peerKickBan'), peerForceMic: $('#peerForceMic'), peerForceCam: $('#peerForceCam'), screenBtn: $('#screenBtn'),
+    screenVideo: $('#screenVideo'), screenTag: $('#screenTag'), shareAsks: $('#shareAsks'), gateAsks: $('#gateAsks'), resumeAsks: $('#resumeAsks'), gateNotice: $('#gateNotice'), lockBtn: $('#lockBtn'), muteAllBtn: $('#muteAllBtn'), peerKickBan: $('#peerKickBan'), peerForceMic: $('#peerForceMic'), peerForceCam: $('#peerForceCam'), screenBtn: $('#screenBtn'),
     screenGroup: $('#screenGroup'), screenMenuBtn: $('#screenMenuBtn'), screenMenu: $('#screenMenu'), screenQuality: $('#screenQuality'),
     screenQualityHint: $('#screenQualityHint'), screenStats: $('#screenStats'),
     peerStopShare: $('#peerStopShare'), mediaLockHint: $('#mediaLockHint'),
@@ -60,7 +60,7 @@
     dirPick: $('#dirPick'), dirAdd: $('#dirAdd'), osApiKey: $('#osApiKey'), osUsername: $('#osUsername'),
     osPassword: $('#osPassword'), port: $('#port'), torrentUploadLimit: $('#torrentUploadLimit'),
     iceServers: $('#iceServers'), newKeyBtn: $('#newKeyBtn'), gateRemaining: $('#gateRemaining'), gateRenew: $('#gateRenew'), gateRevoke: $('#gateRevoke'),
-    storageInfo: $('#storageInfo'), storageClean: $('#storageClean'), audioField: $('#audioField'), audioSel: $('#audioSel'),
+    storageInfo: $('#storageInfo'), storageClean: $('#storageClean'), dataDirPath: $('#dataDirPath'), cleanupPlayback: $('#cleanupPlayback'), cleanupSubs: $('#cleanupSubs'), cleanupReset: $('#cleanupReset'), cleanupRun: $('#cleanupRun'), audioField: $('#audioField'), audioSel: $('#audioSel'),
     stageWrap: $('#stageWrap'), miniBack: $('#miniBack'), miniClose: $('#miniClose'), pipBtn: $('#pipBtn'),
     awayMsg: $('#awayMsg'), pipReturn: $('#pipReturn'),
     chatBtn: $('#chatBtn'), chatBadge: $('#chatBadge'), chatBox: $('#chatBox'), chatClose: $('#chatClose'),
@@ -291,6 +291,7 @@
         S.opening = !!msg.opening;
         followOpening();
         S.room = msg.state;
+        S.forceMicOff = !!msg.forceMicOff; S.forceCamOff = !!msg.forceCamOff;
         S.bufferingSent = false; // the new id waits for nothing yet
         S.members = msg.members || [];
         if (Array.isArray(msg.palette) && msg.palette.length) S.palette = msg.palette;
@@ -2593,6 +2594,9 @@
   // says the screen is mine; the picture and sound go on the connections' third and fourth
   // transceivers, so sharing never needs a new offer.
   const amTrusted = () => S.isHost || !!(memberById(S.clientId) || {}).cohost;
+  // Exempt from mute-all and the playback lock: the host always, a co-host unless
+  // the host took the exemption away (approval rights stay either way).
+  const amExempt = () => S.isHost || !!(memberById(S.clientId) || {}).exempt;
   // Phone browsers cannot capture the screen: on a narrow screen the button gives its room away.
   el.screenGroup.classList.toggle('no-share', !(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia));
   async function toggleScreen () {
@@ -2664,13 +2668,13 @@
   }
   // Cards over the picture: mine while I wait for an answer; for the host and co-hosts, one
   // per request, with the answer buttons.
-  function shareCard (text) {
+  function shareCard (text, box) {
     const card = document.createElement('div');
     card.className = 'share-ask';
     const p = document.createElement('span');
     p.textContent = text;
     card.appendChild(p);
-    el.shareAsks.appendChild(card);
+    (box || el.shareAsks).appendChild(card);
     return card;
   }
   function cardButtons (card, buttons) {
@@ -2686,6 +2690,7 @@
   }
   function renderShareAsks () {
     el.shareAsks.replaceChildren();
+    el.resumeAsks.replaceChildren();
     if (screen.stream && screen.owner !== S.clientId) {
       const card = shareCard(t('screen_waiting'));
       card.dataset.mine = '1';
@@ -2714,6 +2719,7 @@
     retuneCard();
     nextCard(); resumeCard();
     el.shareAsks.hidden = !el.shareAsks.children.length;
+    el.resumeAsks.hidden = !el.resumeAsks.children.length;
   }
 
   // Funnel's relay is shared by the friends coming over it: more of them joined than the stream
@@ -3307,10 +3313,11 @@
     const ask = RESUMED.ask;
     if (!ask) return;
     if (!S.media || S.media.mediaKey !== ask.mediaKey) { RESUMED.ask = null; return; }
-    const card = shareCard(t('resumed_at', { at: fmtTime(ask.at) }));
+    const card = shareCard(t('resumed_at', { at: fmtTime(ask.at) }), el.resumeAsks);
     card.dataset.resume = '1';
     const close = () => { RESUMED.ask = null; renderShareAsks(); };
-    cardButtons(card, [[t('resume_ok'), 'ghost', close], [t('resume_restart'), 'primary', () => { close(); seekTo(0); }]]);
+    cardButtons(card, [[t('resume_restart'), 'ghost', () => { close(); seekTo(0); }],
+      [t('resume_continue'), 'primary', close]]);
   }
 
   // ---------------------------------------------------------------- film folders
@@ -3392,7 +3399,7 @@
       S.downloadThrottled = !!status.downloadThrottled;
       OPEN.torrent = status.openingTorrent || null;
       if (S.opening && !status.opening) { S.opening = false; followOpening(); } // missed the end (reconnect)
-      renderLoader();
+      renderLoader(); renderControls();
       if (status.progress) S.progress = status.progress;
       renderMediaPanel();
       if (S.isHost) startShare();
@@ -3545,6 +3552,7 @@
     let data;
     try { data = await api('/api/settings'); } catch (err) { toast(errorText(err), 'error'); return; }
     SH.settings = data;
+    el.dataDirPath.textContent = data.dataDir || '';
     renderStorage();
     renderVersion(data);
     SH.key = new URLSearchParams(new URL(SH.data ? SH.data.localLink : location.href).search).get('k');
@@ -3884,6 +3892,23 @@
       btn.disabled = false;
     }
   }
+  el.cleanupRun.addEventListener('click', async () => {
+    const body = { playback: el.cleanupPlayback.checked, subtitles: el.cleanupSubs.checked,
+      reset: el.cleanupReset.checked };
+    if (!body.playback && !body.subtitles && !body.reset) { toast(t('cleanup_none')); return; }
+    if (body.reset) {
+      if (!confirm(t('cleanup_reset_confirm'))) return;
+      if (!confirm(t('cleanup_reset_confirm2'))) return;
+    } else if (!confirm(t('cleanup_confirm'))) return;
+    el.cleanupRun.disabled = true;
+    try {
+      const res = await api('/api/settings/cleanup', { method: 'POST', json: body });
+      el.cleanupPlayback.checked = el.cleanupSubs.checked = el.cleanupReset.checked = false;
+      toast(t('cleanup_done', { size: fmtBytes(res.freed || 0) }));
+      renderStorage();
+      if (res.reset || res.localLink) afterSave(res);
+    } catch (err) { toast(errorText(err), 'error'); } finally { el.cleanupRun.disabled = false; }
+  });
   el.storageClean.addEventListener('click', async () => {
     await cleanTorrents(el.storageClean, STORE.free);
     renderStorage();
@@ -5628,9 +5653,8 @@
   el.lockBtn.addEventListener('click', () => {
     send({ type: 'playback_lock', value: !(S.room && S.room.locked) });
   });
-  const anyForcedMic = () => S.members.some((m) => !m.host && m.forceMicOff);
   el.muteAllBtn.addEventListener('click', () => {
-    send({ type: 'force_av', all: true, mic: !anyForcedMic() });
+    send({ type: 'force_av', all: true, mic: !(S.room && S.room.muteAll) });
   });
 
   // ---------------------------------------------------------------- join
@@ -5726,15 +5750,15 @@
   function renderControls () {
     el.playBtn.classList.toggle('playing', !!S.room.playing);
     el.muteBtn.classList.toggle('muted', video.muted);
-    const lockedOut = !!(S.room && S.room.locked) && !amTrusted();
+    const lockedOut = !!(S.room && S.room.locked) && !amExempt();
     const disabled = !S.media || lockedOut;
     for (const node of [el.playBtn, el.backBtn, el.fwdBtn, el.seekBar]) node.disabled = disabled;
     el.lockBtn.hidden = !S.isHost;
     el.lockBtn.classList.toggle('locked', !!(S.room && S.room.locked));
     el.lockBtn.title = t(S.room && S.room.locked ? 'playback_unlock' : 'playback_lock');
     el.muteAllBtn.hidden = !S.isHost;
-    el.muteAllBtn.classList.toggle('active', anyForcedMic());
-    el.muteAllBtn.title = t(anyForcedMic() ? 'mute_all_lift' : 'mute_all');
+    el.muteAllBtn.classList.toggle('active', !!(S.room && S.room.muteAll));
+    el.muteAllBtn.title = t(S.room && S.room.muteAll ? 'mute_all_lift' : 'mute_all');
     el.seekBar.max = String(Math.max(S.media ? S.media.duration : 0, 1));
     if (!roomRunning()) el.stage.classList.remove('idle');
   }
@@ -5799,11 +5823,14 @@
       label.textContent = m.name + (m.id === S.clientId ? ` (${t('you')})` : '') + (role ? ` · ${role}` : '');
       row.append(avatar, label);
       if (S.isHost && !m.host) {
-        for (const [key, fn] of [
+        const actions = [
           [m.cohost ? 'grant_revoke' : 'grant_give', () => send({ type: 'grant', to: m.id, value: !m.cohost })],
-          ['peer_kick', () => send({ type: 'kick', to: m.id })],
-          ['peer_kick_ban', () => send({ type: 'kick', to: m.id, ban: true })],
-        ]) {
+        ];
+        if (m.cohost) actions.push([m.exempt ? 'exempt_take' : 'exempt_give',
+          () => send({ type: 'cohost_exempt', to: m.id, value: !m.exempt })]);
+        actions.push(['peer_kick', () => send({ type: 'kick', to: m.id })],
+          ['peer_kick_ban', () => send({ type: 'kick', to: m.id, ban: true })]);
+        for (const [key, fn] of actions) {
           const b = document.createElement('button');
           b.type = 'button'; b.className = 'ghost'; b.textContent = t(key);
           b.addEventListener('click', fn);
@@ -6031,6 +6058,7 @@
     el.sizeRange.value = prefs.fontSize;
     el.quickSizeRange.value = prefs.fontSize;
     el.bottomRange.value = prefs.bottom;
+    paintRanges();
   }
 
   let lastUi = 0;
@@ -6333,8 +6361,17 @@
   // Rebuilds every voice and camera connection, as peerWatch does for one that stays down.
   window.cowatchDebug.resetPeers = () => { for (const id of [...peers.keys()]) resetPeer(id); };
 
+  // Sliders paint their filled part from --fill (style.css): keep it in step.
+  function paintRanges () {
+    for (const r of document.querySelectorAll('input[type=range]')) {
+      const min = Number(r.min || 0), max = Number(r.max || 100);
+      r.style.setProperty('--fill', `${max > min ? ((Number(r.value) - min) / (max - min)) * 100 : 0}%`);
+    }
+  }
+  document.addEventListener('input', (e) => { if (e.target.type === 'range') paintRanges(); });
+
   // ---------------------------------------------------------------- start
-  applyI18n();
+  applyI18n(); paintRanges();
   gateBoot();
   loadAddons();
   setInterval(pollStatus, 3000);
