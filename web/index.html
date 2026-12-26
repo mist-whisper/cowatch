@@ -47,6 +47,7 @@
       </div>
       <div class="screen-tag" id="screenTag" hidden></div>
       <div class="share-asks" id="shareAsks" hidden></div>
+      <div class="share-asks gate-asks" id="gateAsks" hidden></div>
       <ol class="chat-peek" id="chatPeek" aria-live="polite"></ol>
       <div class="chat-dot" aria-hidden="true">
         <svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H10l-5 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/></svg>
@@ -190,6 +191,7 @@
             <svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H10l-5 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/></svg>
             <span class="badge" id="chatBadge" hidden></span>
           </button>
+          <button id="lockBtn" class="icon text" type="button" data-i18n-title="playback_lock" hidden>🔒</button>
           <span class="spacer"></span>
           <button id="muteBtn" class="icon" data-i18n-title="mute">
             <svg class="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 5V4L8 9zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
@@ -389,6 +391,7 @@
       <h1 class="brand-mark">同<span>·</span>映</h1>
       <p class="join-sub" data-i18n="join_title"></p>
       <p class="join-notice" id="joinNotice" data-i18n="kicked" hidden></p>
+      <p class="join-notice" id="gateNotice" hidden></p>
       <label class="field"><span data-i18n="join_name"></span><input id="nameInput" maxlength="24" required autocomplete="nickname"></label>
       <label class="field"><span data-i18n="join_lang"></span><select id="joinLang"></select></label>
       <div class="preview" id="preview">
@@ -431,6 +434,39 @@
         <button type="button" id="speedTestBtn" data-i18n="speedtest_btn" hidden></button>
         <p class="hint" id="speedTestOut"></p>
       </div>
+
+
+      <fieldset id="gateFields">
+        <legend data-i18n="set_gate"></legend>
+        <label class="choice"><input type="radio" name="roomType" value="long">
+          <span><b data-i18n="room_long"></b><small data-i18n="room_long_hint"></small></span></label>
+        <label class="choice"><input type="radio" name="roomType" value="short">
+          <span><b data-i18n="room_short"></b><small data-i18n="room_short_hint"></small></span></label>
+        <label class="field" id="roomTtlField"><span data-i18n="set_room_ttl"></span>
+          <select id="roomTtl">
+            <option value="1h" data-i18n="ttl_1h"></option>
+            <option value="6h" data-i18n="ttl_6h"></option>
+            <option value="24h" data-i18n="ttl_24h"></option>
+            <option value="session" data-i18n="ttl_session"></option>
+          </select></label>
+        <p class="hint" id="gateRemaining" hidden></p>
+        <div class="inline-form">
+          <button type="button" id="gateRenew" data-i18n="gate_renew" hidden></button>
+          <button type="button" id="gateRevoke" class="danger" data-i18n="gate_revoke"></button>
+        </div>
+        <p class="hint" data-i18n="gate_revoke_hint"></p>
+        <span class="field-label" data-i18n="set_approval"></span>
+        <label class="choice"><input type="radio" name="joinApproval" value="on">
+          <span><b data-i18n="approval_on"></b><small data-i18n="approval_on_hint"></small></span></label>
+        <label class="choice"><input type="radio" name="joinApproval" value="off">
+          <span><b data-i18n="approval_off"></b></span></label>
+        <label class="choice"><input type="checkbox" id="autoDissolve">
+          <span><b data-i18n="set_auto_dissolve"></b><small data-i18n="auto_dissolve_hint"></small></span></label>
+        <label class="field"><span data-i18n="set_max_members"></span>
+          <input type="number" id="maxMembers" min="1" max="100"></label>
+        <span class="field-label" data-i18n="set_bans"></span>
+        <ul class="dir-list" id="banList"></ul>
+      </fieldset>
 
       <fieldset data-key="quality">
         <legend data-i18n="set_quality"></legend>
@@ -586,7 +622,10 @@
     <button type="button" id="peerStopShare" class="ghost" data-i18n="screen_stop_theirs" hidden></button>
     <p class="hint" id="peerGrantHint" data-i18n="grant_hint" hidden></p>
     <p class="hint net" id="peerNet" hidden></p>
+    <button type="button" id="peerForceMic" class="ghost" hidden></button>
+    <button type="button" id="peerForceCam" class="ghost" hidden></button>
     <button type="button" id="peerKick" class="ghost danger" data-i18n="peer_kick" hidden></button>
+    <button type="button" id="peerKickBan" class="ghost danger" data-i18n="peer_kick_ban" hidden></button>
   </div>
   <div id="voices" hidden></div>
 
