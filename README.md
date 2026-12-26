@@ -1,8 +1,10 @@
-# Co-Watch
+# 同映（CoWatch）
 
-**简体中文** · [English](README.en.md) · [Türkçe](README.tr.md) · [![tests](https://github.com/erkinavcii/CoWatch/actions/workflows/tests.yml/badge.svg)](https://github.com/erkinavcii/CoWatch/actions/workflows/tests.yml)
+**简体中文** · [English](README.en.md) · [Türkçe](README.tr.md) · [![tests](https://github.com/mist-whisper/cowatch/actions/workflows/tests.yml/badge.svg)](https://github.com/mist-whisper/cowatch/actions/workflows/tests.yml)
 
 和不在身边的朋友同一时间看同一部电影，字幕各选各的。你看中文 + 英文，朋友看俄文 + 英文，互不干扰。
+
+本项目复刻自 [erkinavcii/CoWatch](https://github.com/erkinavcii/CoWatch)，中文版品牌名为同映，增加了简体中文界面、安装程序和控制台汉化。
 
 ![两个人同一时刻看同一部电影：左边中文和英文字幕，旁边是聊天；右边俄文字幕。两边都能看到对方的指针和画笔圈出的圆圈。](docs/images/two-viewers.png)
 
@@ -53,11 +55,11 @@ winget install Tailscale.Tailscale
 
 ## 安装
 
-**Windows 安装包：**[Releases 页面](https://github.com/erkinavcii/CoWatch/releases/latest)的 `CoWatch-Setup-<version>.exe`，只装给当前用户，不需要管理员权限，ffmpeg 和 Node 都内置，有开始菜单快捷方式和卸载程序。启动后时钟旁边的托盘里多一个图标，浏览器自动打开房间。托盘菜单能打开房间、复制朋友链接、打开设置、退出；退出时 HTTPS 链接和 torrent helper 一起停。默认以“任何有链接的人（Funnel）”模式启动，朋友不用装 Tailscale，你自己装好就行，分享卡片会一步步告诉你做什么。设置和房间密钥存在 `%APPDATA%\CoWatch`，更新、卸载都不会动它们。安装包没签名，Windows SmartScreen 第一次会拦一下，点“更多信息 → 仍要运行”。有新版本时应用会提醒主持人：每天查一次 GitHub 最新发布，分享卡片和设置里显示“Co-Watch 0.3.0 已发布”并附链接，不会自动更新，`UPDATE_CHECK=0` 可以关掉这个检查。当前版本在设置和托盘菜单里能看到。
+**Windows 安装包：**[Releases 页面](https://github.com/mist-whisper/cowatch/releases/latest)的 `CoWatch-Setup-<version>.exe`，只装给当前用户，不需要管理员权限，ffmpeg 和 Node 都内置，有开始菜单快捷方式和卸载程序。启动后时钟旁边的托盘里多一个图标，浏览器自动打开房间。托盘菜单能打开房间、复制朋友链接、打开设置、退出；退出时 HTTPS 链接和 torrent helper 一起停。默认以“任何有链接的人（Funnel）”模式启动，朋友不用装 Tailscale，你自己装好就行，分享卡片会一步步告诉你做什么。设置和房间密钥存在 `%APPDATA%\CoWatch`，更新、卸载都不会动它们。安装包没签名，Windows SmartScreen 第一次会拦一下，点“更多信息 → 仍要运行”。有新版本时应用会提醒主持人：每天查一次 GitHub 最新发布，分享卡片和设置里显示“同映 0.4.2 已发布”并附链接，不会自动更新。更新提醒只比较前三位版本号（上游基线），只升 `zh.N` 的中文版小更新不会提醒，需要自己留意 Releases 页面，`UPDATE_CHECK=0` 可以关掉这个检查。当前版本在设置和托盘菜单里能看到。
 
 自己构建安装包：`.\tools\build_windows.ps1`（需要下文的 `.venv`、Inno Setup 6 和 torrent helper 的 npm 包，构建时会下载一次 ffmpeg 和 Node）。`python tray.py` 是从源码跑同一个托盘应用。版本号只写在一处，`server/version.py`，构建脚本从那里读。
 
-正式发布走 GitHub Actions（`.github/workflows/release.yml`）：改 `server/version.py` 里的 `VERSION`，提交，推送同名标签（`git tag -a v0.3.0 -m "what changed"`，`git push origin v0.3.0`）。工作流在 Windows 上打安装包，挂到该标签的发布下；发布还不存在时，用标签说明文字建一个。
+正式发布走 GitHub Actions（`.github/workflows/release.yml`）：改 `server/version.py` 里的 `VERSION`，提交，推送同名标签（`git tag -a v0.4.1-zh.3 -m "what changed"`，`git push origin v0.4.1-zh.3`）。版本号规则是 `X.Y.Z-zh.N`：前三位是上游基线，`zh.N` 是中文版构建序号。工作流在 Windows 上打安装包，挂到该标签的发布下；发布还不存在时，用标签说明文字建一个。
 
 从源码运行（开发者，或其他系统），Windows 上在项目文件夹里用 PowerShell：
 
@@ -90,7 +92,7 @@ Python 包都装进项目的 `.venv`。用 `npm.cmd` 不用 `npm`，是避开 Po
 
 **Serve 模式走 HTTPS：**Tailscale 在运行，`run.py` 就启动 `tailscale serve`（Serve 是 Tailscale 在 tailnet 内部提供 HTTPS 的功能），朋友拿到 `https://….ts.net` 链接。摄像头和麦克风浏览器只在安全页面放行，所以这一步省不掉。事先在 [Tailscale 管理控制台](https://login.tailscale.com/admin/dns) 打开 MagicDNS 和 HTTPS Certificates，缺哪样 `tailscale serve` 会打印启用链接。电脑名会进公开证书日志，名字里有个人信息的话先改名。Serve 随 `run.py` 一起停，服务器此后只监听本机，旧的 `http://100.x.y.z:8000` 链接作废。设置里选“普通 http”（`.env` 里 `TAILSCALE_SERVE=0`）或没装 Tailscale，就是老式 http 链接，Windows 会弹防火墙许可，允许 Python 即可。
 
-**朋友走 Serve 进来：**朋友装 Tailscale，你在管理控制台邀请他进你的 tailnet，免费个人版能容纳 6 个用户。只共享你这台电脑，够看电影；但两位朋友之间想通摄像头和语音，得让他们彼此也能连通。进来之后打开链接，填名字，点“加入”。
+**朋友走 Serve 进来：**朋友装 Tailscale，你在管理控制台邀请他进你的 tailnet，免费个人版能容纳 6 个用户。也可以只共享你这台电脑，够看电影；但两位朋友之间想通摄像头和语音，得让他们彼此也能连通。进来之后打开链接，填名字，点“加入”。
 
 **朋友不装 Tailscale，走 Funnel：**设置里选“任何有链接的人（Funnel）”（`.env` 里 `TAILSCALE_FUNNEL=1`），`run.py` 改启 `tailscale funnel`。链接还是 `https://….ts.net`，但对整个互联网开放，朋友只开浏览器。第一次启动会打印一个链接，用来给这台电脑开通 Funnel，分享卡片上显示为“允许”按钮。这个模式下链接密钥是房间唯一的锁，只发给一起看的人。语音和摄像头靠 Cloudflare 免费 STUN 服务器穿家用路由器，严格的公司网络、移动网络上可能还是连不上。电影走 Tailscale 中继，中继带宽上限官方没公布；实测家里上传约 30 Mbps 时，经 Funnel 到观看者约 7–8 Mbps，5–6 Mbps 以内的文件播得舒服。画质“自动”（默认）时，更重的文件在 Funnel 上压到 4.5 Mbps（见“上传带宽”）。每位 Funnel 朋友都从同一中继拉自己的一份，所以“自动”下还要分 6 Mbps 总预算（`FUNNEL_BUDGET_KBPS`）：两位朋友每人 3 Mbps，三位每人 2 Mbps，下限 1.5 Mbps。H.264 文件几份加起来超预算，就转码不直发。主持人在本机看，不占名额。码率按打开电影时房间里的人数定。播放中途又有人进来，不会自动重启流（那会让所有人停几秒），主持人和受信任的朋友收到通知：“现在有 3 位朋友经 Funnel 观看：电影在 2.0 Mbps 时更合适。现在重新编码吗？”点按钮就在当前位置重启。每多一个新人数只问一次；有人离开不问，下次跳出已转码区间或换下一部电影，画质自己涨回来。媒体卡片会写清码率为什么低，比如“4.0 Mbps → 2.0 Mbps · 为 3 位朋友”。
 
@@ -112,7 +114,7 @@ Python 包都装进项目的 `.venv`。用 `npm.cmd` 不用 `npm`，是避开 Po
 14. **断线自己恢复。**页面自动重连房间，链路只是安静一会儿也算（25 秒没服务器答复就重连），回来落在电影当前位置。语音、摄像头连接断了（切 Wi-Fi、笔记本睡眠）也自己重建。
 15. **快捷键。**空格播放/暂停，← → 跳 10 秒，`f` 全屏，`m` 电影静音，`d` 画笔，`e` 橡皮，`c` 聊天，`Ctrl+D` 麦克风，`Ctrl+E` 摄像头，`Esc` 关画笔、聊天或放大的摄像头。点画面播放或暂停。触摸屏点画面只显示控制条，暂停全屋要用按钮。小画面任意位置快速双击进全屏。全屏时双击左四分之一快退、右四分之一快进 10 秒，连点累加（20、30 秒）合并成一次跳转；双击中间退回小画面。
 
-界面语言有土耳其语、英语、俄语、简体中文。
+界面语言有简体中文、土耳其语、英语、俄语，默认简体中文，手动切换后会保存选择。
 
 ## 快速测试
 
@@ -122,7 +124,7 @@ Python 包都装进项目的 `.venv`。用 `npm.cmd` 不用 `npm`，是避开 Po
    ```powershell
    ffmpeg -f lavfi -i testsrc=size=1280x720:rate=24 -f lavfi -i "sine=frequency=440" -t 120 -c:v libx264 -g 48 -pix_fmt yuv420p -af volume=0.1 -c:a ac3 -ac 6 samples\test-video.mkv
    ```
-2. `.\.venv\Scripts\python run.py` 启动，打开“Bu bilgisayardan”（这台电脑）链接，填名字，点“加入”。
+2. `.\.venv\Scripts\python run.py` 启动，打开“本机打开”链接，填名字，点“加入”。
 3. 点“浏览…”选 `samples\test-video.mkv`，或把完整路径粘进“这台电脑上的文件路径”。文件资源管理器里右键文件“复制为路径”就行，带引号没关系。
 4. 无痕窗口打开同一链接，换个名字加入。
 5. “添加字幕”下，第一个窗口上传 `samples\test.tr.srt` 语言填 `tr`，第二个上传 `samples\test.ru.srt` 填 `ru`。两个都是旧编码（cp1254、cp1251），土耳其语和俄语字母应该正常显示。
@@ -196,7 +198,7 @@ magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A
 
 ## 法律说明
 
-Co-Watch 不提供、不托管、不分发任何内容。它是为你自己的文件、或你有权观看和分享的内容做的。支持种子只是支持这个协议；用种子下载有版权的内容，你的 IP 在 swarm 里可见，观看的同时也在上传。Co-Watch 说 Stremio 插件协议，内置的插件都不托管内容（Cinemeta 给目录和详情，Public Domain Movies 给公共领域电影）。你自己加哪些插件，是你的选择，你的责任。怎么用它，用户自己负责。
+同映不提供、不托管、不分发任何内容。它是为你自己的文件、或你有权观看和分享的内容做的。支持种子只是支持这个协议；用种子下载有版权的内容，你的 IP 在 swarm 里可见，观看的同时也在上传。同映说 Stremio 插件协议，内置的插件都不托管内容（Cinemeta 给目录和详情，Public Domain Movies 给公共领域电影）。你自己加哪些插件，是你的选择，你的责任。怎么用它，用户自己负责。
 
 ## 开发
 

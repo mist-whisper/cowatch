@@ -29,7 +29,7 @@ TEXTS = {
         "tailscale_missing": "! 没装 Tailscale：没有 HTTPS 链接。",
         "tailscale_stopped": "! Tailscale 没运行或没登录：没有 HTTPS 链接。",
         "tailscale_failed": "! 'tailscale {connection}' 启动失败（原因见上面）：没有 HTTPS 链接。",
-        "ready": "\nCo-Watch 就绪。",
+        "ready": "\n同映就绪。",
         "this_pc": "  本机打开:      {link}",
         "friends": "  朋友链接:      {link}   <- 把这个发给朋友",
         "funnel_note": "  (Funnel：链接对互联网开放，朋友不用装 Tailscale 就能进。房间只靠链接里的\n"
