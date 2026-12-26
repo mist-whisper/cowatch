@@ -159,6 +159,7 @@ class AddonStore:
     path: Path  # data/addons.json: the add-ons the host added
     transport: Optional[httpx.AsyncBaseTransport] = None  # tests inject a mock transport here
     builtin: bool = True  # ADDONS_BUILTIN=0: without DEFAULT_ADDONS (the browser tests stay offline)
+    enabled: bool = True  # the app passes cfg.addons_enabled (off unless the host opted in)
     _manifests: dict = field(default_factory=dict)  # url -> (time, manifest or None, error)
     _cache: dict = field(default_factory=dict)  # url -> (time, data)
     refs: "OrderedDict[str, dict]" = field(default_factory=OrderedDict)  # ref -> stream or subtitle
@@ -196,6 +197,8 @@ class AddonStore:
         self.path.write_text(json.dumps([{"url": u} for u in urls], indent=2), encoding="utf-8")
 
     def urls(self) -> list[tuple[str, bool]]:
+        if not self.enabled:
+            return []
         seen, out = set(), []
         defaults = DEFAULT_ADDONS if self.builtin else ()
         for url, builtin in [(u, True) for u in defaults] + [(u, False) for u in self.user_urls()]:

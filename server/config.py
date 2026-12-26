@@ -104,6 +104,7 @@ CHOICES = {
     "aiProvider": tuple(AI_PRESETS),
     "aiProtocol": ("", "openai", "anthropic", *MT_PROTOCOLS),  # "": the provider's own
     "aiTranslate": ("trusted", "everyone"),
+    "addons": ("off", "on"),  # plug-ins load only when the host turns them on (settings → advanced)
 }
 DEFAULTS = {
     # funnel: link open to the internet · serve: friends with Tailscale · http: plain links.
@@ -127,6 +128,7 @@ DEFAULTS = {
     "aiModel": "",  # "": the provider's suggested model
     "aiTranslate": "trusted",  # who may start a translation: the host and co-hosts, or everyone
     "tailscaleExe": "",  # "": found by itself (PATH, Program Files); the setup wizard's "Browse…"
+    "addons": "off",  # no add-ons by default: no catalog wall until the host opts in
 }
 ENV_NAMES = {
     "connection": ("TAILSCALE_SERVE", "TAILSCALE_FUNNEL"),
@@ -148,6 +150,7 @@ ENV_NAMES = {
     "aiModel": ("AI_MODEL",),
     "aiTranslate": ("AI_TRANSLATE",),
     "tailscaleExe": ("TAILSCALE_EXE",),
+    "addons": ("ADDONS_ENABLED",),
 }
 # Funnel's relay passed about 7-8 Mbps to a viewer in our measurement: on "auto", heavier
 # files are converted so they play without stalling.
@@ -167,6 +170,15 @@ def load_saved(data_dir: Path) -> dict:
         return saved
     if not isinstance(raw, dict):
         return saved
+    if "addons" not in raw:
+        # Upgrading: someone who had already added add-ons by hand keeps them on;
+        # everyone else starts with none loaded.
+        try:
+            manual = json.loads((data_dir / "addons.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manual = []
+        if isinstance(manual, list) and manual:
+            saved["addons"] = "on"
     for key, default in DEFAULTS.items():
         value = raw.get(key)
         if key in CHOICES:
@@ -213,6 +225,7 @@ def saved_env(saved: dict) -> dict[str, str]:
         "AI_MODEL": saved["aiModel"],
         "AI_TRANSLATE": saved["aiTranslate"],
         "TAILSCALE_EXE": saved["tailscaleExe"],
+        "ADDONS_ENABLED": "1" if saved["addons"] == "on" else "0",
     }
     if saved["quality"] == "original":
         env["MAX_COPY_KBPS"] = "0"
@@ -260,6 +273,7 @@ class Settings:
     library_dirs: tuple[Path, ...]
     media_control: str  # "everyone" changes the film; "trusted" = only the host and co-hosts
     # add-ons
+    addons_enabled: bool
     addons_builtin: bool  # Cinemeta and Public Domain Movies; 0 = only the ones added by hand
     addons_stremio: bool  # import the add-ons installed in Stremio when the list is empty
     # voice and camera
@@ -411,6 +425,7 @@ def get_settings() -> Settings:
         buffer_wait="skip" if _str(v, "BUFFER_WAIT").lower() == "skip" else "wait",
         library_dirs=_paths(v, "LIBRARY_DIRS"),
         media_control="trusted" if _str(v, "MEDIA_CONTROL").lower() == "trusted" else "everyone",
+        addons_enabled=_int(v, "ADDONS_ENABLED", 0) != 0,
         addons_builtin=_int(v, "ADDONS_BUILTIN", 1) != 0,
         addons_stremio=_int(v, "ADDONS_STREMIO", 0) != 0,
         ice_servers=_str(v, "ICE_SERVERS") or (FUNNEL_STUN if funnel else ""),

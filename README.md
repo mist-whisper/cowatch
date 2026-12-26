@@ -13,6 +13,7 @@
 - **发个链接就能看**：用 Tailscale Funnel（Tailscale 把本机服务公开到公网的功能），朋友那边只需要一个浏览器。
 - **一起看的氛围都在**：语音、摄像头、共享屏幕、聊天，画面上还有指针和画笔，落在每块屏幕的同一个位置。
 - **Stremio 插件**：目录、片源、字幕可以来自你自己选的插件（Stremio 是流媒体播放器，插件生态提供片目目录和来源）。内置的插件都不托管内容。
+- **界面**：舞台下方统一面板（选片 / 字幕 / 分享 / 成员），看片时底部透明输入框打字、消息以气泡飘过；设置分组导航；logo 为银幕双人。
 
 第一阶段（MVP）做的就是这一件事：自己的视频文件或种子原画质推流（不重新编码），各自在浏览器里同步播放，字幕各选各的，还能双字幕同看。
 
@@ -171,7 +172,8 @@ magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A
 | `AUTO_DISSOLVE` | on | `off` = 空房不自动解散 |
 | `MEDIA_CONTROL` | everyone | `trusted` = 只有放映员和副放映员能打开、关闭电影 |
 | `BUFFER_WAIT` | wait | `skip` = 打开可选的 **60 秒规则**（卡 20 秒房间先走，卡住的人 60 秒内不暂停房间） |
-| `ADDONS_BUILTIN` | 1 | 0 = 不要内置插件（Cinemeta、Public Domain Movies），只用手动加的 |
+| `ADDONS_ENABLED` | 0 | 1 = 加载插件（默认不带任何插件、不出现海报墙；也可在设置 → 高级里打开，立即生效）。老用户手动加过插件的升级后保持开启 |
+| `ADDONS_BUILTIN` | 1 | 插件开启时：0 = 不要内置插件（Cinemeta、Public Domain Movies），只用手动加的 |
 | `ADDONS_STREMIO` | 0 | 1 = 启动时若还没手动加过插件，导入本机 Stremio 里装好的 |
 | `AI_PROVIDER` | deepseek | 字幕翻译服务商：`deepseek`、`claude`、`gemini`、`kimi`、`openai`、`openrouter`、`ollama`、`lmstudio`、`custom`，或逐行翻译服务 `deepl`、`microsoft`、`google`、`libretranslate`、`mymemory` |
 | `AI_API_KEY` | | 服务商密钥。本机 Ollama、LM Studio、LibreTranslate 不需要，MyMemory 可填邮箱。没密钥翻译不启用 |

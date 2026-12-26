@@ -13,6 +13,7 @@ Bu proje [erkinavcii/CoWatch](https://github.com/erkinavcii/CoWatch) projesinin 
 - **Arkadaşa tek link:** Tailscale Funnel'la arkadaşın sadece tarayıcı açar.
 - **Birlikte:** ses, kamera, ekran paylaşımı, sohbet; videonun üstünde her ekranda filmin aynı yerine düşen imleçler ve kalem.
 - **Stremio eklentileri:** seçtiğin eklentilerden katalog, kaynak ve altyazı; hazır gelenler sadece içerik barındırmayan eklentiler.
+- **Arayüz:** sahnenin altında tek panel (film / altyazı / paylaş / kişiler), film üstünde yarı saydam sohbet kutusu ve yüzen baloncuklar, gruplu ayarlar, perde ve iki izleyici logosu.
 
 Faz 1 (MVP): kendi video dosyan ya da bir torrent → orijinal kalitede akış (yeniden encode yok) → herkesin tarayıcısında senkron oynatma + kişiye özel çift altyazı.
 
@@ -169,7 +170,8 @@ Bunların çoğu ayarlar sayfasında. `.env` geliştiriciler ve geri kalanlar i�
 | `LIBRARY_DIRS` | – | Film klasörleri, `;` ile ayrılır (ör. `D:\Filmler;E:\Diziler`): içindeki videolar host ve yetki verdiği arkadaşlar için "Film klasörü"nde listelenir |
 | `MEDIA_CONTROL` | everyone | `trusted` = filmi sadece host ve yetkililer açıp kapatabilir |
 | `BUFFER_WAIT` | wait | `skip` = isteğe bağlı **60 sn kuralı** (20 sn bekleyip odayı devam ettirir, sonraki 60 sn durdurmasını yok sayar) |
-| `ADDONS_BUILTIN` | 1 | 0 = hazır eklentiler (Cinemeta, Public Domain Movies) olmadan, sadece elle eklenenler |
+| `ADDONS_ENABLED` | 0 | 1 = eklentileri yükle (varsayılan hiçbiri yüklenmez, katalog duvarı görünmez; Ayarlar → Gelişmiş anahtarı da anında etkili). Elle eklenmiş eklentisi olan eski kullanıcıda açık kalır |
+| `ADDONS_BUILTIN` | 1 | Eklentiler açıkken: 0 = hazır eklentiler (Cinemeta, Public Domain Movies) olmadan, sadece elle eklenenler |
 | `ADDONS_STREMIO` | 0 | 1 = açılışta, elle eklenmiş eklenti yokken bu bilgisayardaki Stremio'da kurulu olanları içe aktar |
 | `AI_PROVIDER` | deepseek | Altyazı çevirisi: `deepseek`, `claude`, `gemini`, `kimi`, `openai`, `openrouter`, `ollama`, `lmstudio`, `custom` ya da bir servis: `deepl`, `microsoft`, `google`, `libretranslate`, `mymemory` |
 | `AI_API_KEY` | | Sağlayıcının anahtarı (bu bilgisayardaki Ollama, LM Studio ve LibreTranslate'te gerekmez; MyMemory'de isteğe bağlı bir e-posta); anahtar yokken çeviri kapalı |

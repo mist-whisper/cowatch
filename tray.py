@@ -104,21 +104,23 @@ def copy_text(text: str) -> None:
 
 
 def draw_icon(size: int = 64):
-    """The app's mark: a play sign on the dark panel and a pointer ball with eyes."""
+    """The app's mark (银幕双人): a screen with a play sign, two viewers below.
+    Drawn with PIL at build time into the .ico (installer, shortcuts, tray), so no
+    binary icon needs to live in git; assets/logo.svg is the same mark for the web."""
     from PIL import Image, ImageDraw
 
-    scale = 4  # drawn large, then shrunk: smooth edges
+    scale = 4
     s = size * scale
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((0, 0, s - 1, s - 1), radius=s // 5, fill="#16181d")
-    d.polygon([(s * 0.26, s * 0.2), (s * 0.26, s * 0.74), (s * 0.68, s * 0.47)], fill="#f2b544")
-    r = s * 0.17
-    cx, cy = s * 0.72, s * 0.72
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill="#ff6b6b", outline="#16181d", width=max(1, s // 40))
-    for ex in (cx - r * 0.38, cx + r * 0.38):
-        d.ellipse((ex - r * 0.24, cy - r * 0.34, ex + r * 0.24, cy + r * 0.2), fill="white")
-        d.ellipse((ex - r * 0.11, cy - r * 0.12, ex + r * 0.11, cy + r * 0.1), fill="#15161a")
+    u = s / 100
+    d.rounded_rectangle((3*u, 3*u, 97*u, 97*u), radius=22*u, fill="#0e1726")
+    d.rounded_rectangle((15*u, 15*u, 85*u, 58*u), radius=7*u, fill="#16263d",
+                        outline="#4C9AFF", width=max(1, round(5*u)))
+    d.polygon([(44*u, 27*u), (44*u, 46*u), (60*u, 36.5*u)], fill="#f2ead8")
+    for cx, color in ((36, "#f2ead8"), (64, "#4C9AFF")):
+        d.ellipse(((cx-9)*u, 61*u, (cx+9)*u, 79*u), fill=color)
+        d.pieslice(((cx-15)*u, 78*u, (cx+15)*u, 102*u), 180, 360, fill=color)
     return img.resize((size, size), Image.LANCZOS)
 
 

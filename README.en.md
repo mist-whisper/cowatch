@@ -13,6 +13,7 @@ This is a fork of [erkinavcii/CoWatch](https://github.com/erkinavcii/CoWatch) wi
 - **One link for friends:** with Tailscale Funnel a friend needs only a browser.
 - **Together:** voice, camera, screen sharing, chat, and pointers and a pen over the picture that land on the same spot of the film on every screen.
 - **Stremio add-ons:** catalogs, sources and subtitles from add-ons you choose; only add-ons that host no content come built in.
+- **Interface:** one panel under the stage (pick / subtitles / share / people), a translucent chat box over the film with floating bubbles, grouped settings, and a screen-and-two-viewers logo.
 
 Phase 1 (MVP): your own video file or a torrent → streamed in original quality (no re-encoding) → synced playback in everyone's browser + personal dual subtitles.
 
@@ -169,7 +170,8 @@ Most of these are on the settings page. `.env` is for developers and for the res
 | `LIBRARY_DIRS` | – | Film folders, separated by `;` (e.g. `D:\Films;E:\Series`): their videos are listed under "Film folder" for the host and trusted friends |
 | `MEDIA_CONTROL` | everyone | `trusted` = only the host and trusted friends open and close films |
 | `BUFFER_WAIT` | wait | `skip` = optional **60 s rule** (let the room move on after 20 s and ignore stalls for 60 s) |
-| `ADDONS_BUILTIN` | 1 | 0 = without the built-in add-ons (Cinemeta, Public Domain Movies), only the ones added by hand |
+| `ADDONS_ENABLED` | 0 | 1 = load add-ons (none by default, no catalog wall; also a switch in Settings → Advanced, effective at once). Upgrading with hand-added add-ons keeps them on |
+| `ADDONS_BUILTIN` | 1 | With add-ons on: 0 = without the built-in add-ons (Cinemeta, Public Domain Movies), only the ones added by hand |
 | `ADDONS_STREMIO` | 0 | 1 = at start, while no add-on has been added by hand, import the ones installed in Stremio on this computer |
 | `AI_PROVIDER` | deepseek | Subtitle translation: `deepseek`, `claude`, `gemini`, `kimi`, `openai`, `openrouter`, `ollama`, `lmstudio`, `custom`, or a service: `deepl`, `microsoft`, `google`, `libretranslate`, `mymemory` |
 | `AI_API_KEY` | | The provider's key (not needed for Ollama, LM Studio or LibreTranslate on this computer; an optional e-mail address for MyMemory); translation stays off without one |
