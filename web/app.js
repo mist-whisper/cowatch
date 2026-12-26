@@ -107,6 +107,7 @@
   function applyI18n () {
     document.documentElement.lang = prefs.uiLang;
     document.title = t('app_title');
+    document.querySelectorAll('.brand-mark').forEach((n) => { n.innerHTML = t('brand_mark'); });
     document.querySelectorAll('[data-i18n]').forEach((n) => { n.textContent = t(n.dataset.i18n); });
     document.querySelectorAll('[data-i18n-placeholder]').forEach((n) => { n.placeholder = t(n.dataset.i18nPlaceholder); });
     document.querySelectorAll('[data-i18n-title]').forEach((n) => { n.title = t(n.dataset.i18nTitle); });

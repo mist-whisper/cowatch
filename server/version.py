@@ -8,4 +8,4 @@ zh.N counts this fork's own (Simplified Chinese) builds of that base. 0.4.1-zh.1
 Chinese build on upstream 0.4.1; a fork-only fix would be 0.4.1-zh.2, and syncing upstream
 0.4.2 would start again at 0.4.2-zh.1."""
 
-VERSION = "0.4.1-zh.8"
+VERSION = "0.4.1-zh.9"
