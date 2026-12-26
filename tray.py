@@ -30,17 +30,21 @@ LOG_LIMIT = 5 * 1024 * 1024
 TEXTS = {
     "tr": {"open": "Odayı aç", "copy": "Arkadaş linkini kopyala", "settings": "Ayarlar", "quit": "Çıkış",
            "copied": "Link kopyalandı; arkadaşına gönder.", "no_link": "Arkadaş linki henüz yok; Paylaş kartına bak.",
-           "failed": "Co-Watch durdu. Ayrıntı: {log}"},
+           "failed": "Co-Watch durdu. Ayrıntı: {log}", "update": "Güncelleme var: {version}",
+           "update_found": "Co-Watch {version} çıktı. Ayarlardan güncelleyebilirsin."},
     "en": {"open": "Open the room", "copy": "Copy the friends' link", "settings": "Settings", "quit": "Quit",
            "copied": "Link copied; send it to your friend.", "no_link": "No friends' link yet; see the Share card.",
-           "failed": "Co-Watch stopped. Details: {log}"},
+           "failed": "Co-Watch stopped. Details: {log}", "update": "Update available: {version}",
+           "update_found": "Co-Watch {version} is out. Update it from Settings."},
     "ru": {"open": "Открыть комнату", "copy": "Скопировать ссылку для друзей", "settings": "Настройки",
            "quit": "Выход", "copied": "Ссылка скопирована; отправьте её другу.",
            "no_link": "Ссылки для друзей пока нет; см. карточку «Поделиться».",
-           "failed": "Co-Watch остановился. Подробности: {log}"},
+           "failed": "Co-Watch остановился. Подробности: {log}", "update": "Есть обновление: {version}",
+           "update_found": "Вышла Co-Watch {version}. Обновите в настройках."},
     "zh": {"open": "打开房间", "copy": "复制朋友链接", "settings": "设置", "quit": "退出",
            "copied": "链接已复制，发给朋友吧。", "no_link": "朋友链接还没有；看「分享」卡片。",
-           "failed": "同映已停止。详情：{log}"},
+           "failed": "同映已停止。详情：{log}", "update": "有新版本：{version}",
+           "update_found": "同映 {version} 已发布，可在设置里更新。"},
 }
 
 
@@ -175,17 +179,50 @@ def main() -> None:
         worker.join(timeout=15)
         icon.stop()
 
-    icon = pystray.Icon("CoWatch", draw_icon(64), "Co-Watch", menu=pystray.Menu(
-        pystray.MenuItem(text["open"], open_room, default=True),  # also a click on the icon
-        pystray.MenuItem(text["copy"], copy_link),
-        pystray.MenuItem(text["settings"], open_settings),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem(f"Co-Watch {VERSION}", lambda _icon, _item: None, enabled=False),  # a label
-        pystray.MenuItem(text["quit"], quit_app),
-    ))
+    update_version = {"version": None}
+
+    def build_menu():
+        items = [
+            pystray.MenuItem(text["open"], open_room, default=True),  # also a click on the icon
+            pystray.MenuItem(text["copy"], copy_link),
+            pystray.MenuItem(text["settings"], open_settings),
+        ]
+        if update_version["version"]:
+            items.append(pystray.MenuItem(
+                text["update"].format(version=update_version["version"]), open_settings))
+        items += [
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(f"Co-Watch {VERSION}", lambda _icon, _item: None, enabled=False),
+            pystray.MenuItem(text["quit"], quit_app),
+        ]
+        return pystray.Menu(*items)
+
+    def watch_update() -> None:
+        """The tray says when a newer release is out; installing stays one click in
+        Settings, never automatic."""
+        import asyncio
+
+        from server import updates
+        from server.config import get_settings
+
+        cfg = get_settings()
+        if not cfg.update_check:
+            return
+        check = updates.UpdateCheck(cfg.update_url)
+        time.sleep(30)
+        while True:
+            latest = asyncio.run(check.check())
+            if latest and latest["version"] != update_version["version"]:
+                update_version["version"] = latest["version"]
+                icon.menu = build_menu()
+                icon.notify(text["update_found"].format(version=latest["version"]), "Co-Watch")
+            time.sleep(24 * 3600)
+
+    icon = pystray.Icon("CoWatch", draw_icon(64), "Co-Watch", menu=build_menu())
     worker = threading.Thread(target=serve, name="server", daemon=True)
     worker.start()
     threading.Thread(target=open_when_up, daemon=True).start()
+    threading.Thread(target=watch_update, daemon=True).start()
     icon.run()
 
 
