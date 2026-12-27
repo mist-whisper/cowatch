@@ -7,7 +7,7 @@
   const $ = (sel) => document.querySelector(sel);
   const el = {
     video: $('#video'), stage: $('#stage'), subPrimary: $('#subPrimary'), subSecondary: $('#subSecondary'), assCanvas: $('#assCanvas'),
-    empty: $('#empty'), emptyText: $('#emptyText'), emptyPick: $('#emptyPick'), centerMsg: $('#centerMsg'), controls: $('#controls'), seekBar: $('#seekBar'), seekPlayed: $('#seekPlayed'), gateBadge: $('#gateBadge'), toolbarToggle: $('#toolbarToggle'), subsQuickBtn: $('#subsQuickBtn'), subsQuickMenu: $('#subsQuickMenu'), quickPrimarySel: $('#quickPrimarySel'), quickSecondarySel: $('#quickSecondarySel'), quickAssFxField: $('#quickAssFxField'), quickAssFx: $('#quickAssFx'), quickSizeRange: $('#quickSizeRange'), shareGate: $('#shareGate'), qrToggle: $('#qrToggle'), qrWrap: $('#qrWrap'), gateWaitPage: $('#gateWaitPage'), gateWaitText: $('#gateWaitText'), gateWaitMeta: $('#gateWaitMeta'),
+    empty: $('#empty'), emptyText: $('#emptyText'), emptyPick: $('#emptyPick'), centerMsg: $('#centerMsg'), controls: $('#controls'), seekBar: $('#seekBar'), seekPlayed: $('#seekPlayed'), gateBadge: $('#gateBadge'), toolbarToggle: $('#toolbarToggle'), shareGate: $('#shareGate'), qrToggle: $('#qrToggle'), qrWrap: $('#qrWrap'), audienceShare: $('#audienceShare'), audienceNow: $('#audienceNow'), audienceLink: $('#audienceLink'), audienceCopy: $('#audienceCopy'), audienceQrToggle: $('#audienceQrToggle'), audienceQrWrap: $('#audienceQrWrap'), audienceQrCanvas: $('#audienceQrCanvas'), gateWaitPage: $('#gateWaitPage'), gateWaitText: $('#gateWaitText'), gateWaitMeta: $('#gateWaitMeta'),
     produced: $('#produced'), playBtn: $('#playBtn'), backBtn: $('#backBtn'), fwdBtn: $('#fwdBtn'), tapSeek: $('#tapSeek'),
     timeLabel: $('#timeLabel'), muteBtn: $('#muteBtn'), volume: $('#volume'), fsBtn: $('#fsBtn'),
     filmTitle: $('#filmTitle'), members: $('#members'), conn: $('#conn'), uiLang: $('#uiLang'),
@@ -92,6 +92,7 @@
     micDevice: '', duck: true, peerVolume: {}, micHintShown: false, camDevice: '', showSelf: true, showCams: true,
     camCorner: 'tr', camsSmall: false, camBox: null, browseCatalog: '', chatDock: true, chatBubbles: true, panelTab: 'pick', panelOpen: true, pwaBannerDismissed: false, eraseWhole: false, screenQuality: 'auto',
     align: {}, // each subtitle's own timing, by its id: {offset (ms), scale, used}
+    picks: {}, // the subtitles I chose for a film, by its key: {primary, secondary (ids), used}
   };
   const prefs = (() => {
     try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }; } catch { return { ...DEFAULT_PREFS }; }
@@ -174,7 +175,7 @@
     try { data = await res.json(); } catch { /* empty body */ }
     if (!res.ok) {
       const detail = data && data.detail !== undefined ? data.detail : res.statusText;
-      throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+      throw Object.assign(new Error(typeof detail === 'string' ? detail : JSON.stringify(detail)), { status: res.status });
     }
     return data;
   }
@@ -621,6 +622,23 @@
     reportBuffering(true);
   }
 
+  // ---- out of film without a `waiting` event
+  // The browser fires `waiting` once. When the room stood still at that moment (someone else was
+  // waiting, too), the listener below had nothing to report, no other event came, and the room
+  // went on without this viewer. So a player that has had nothing to show for a while with the
+  // room running says so itself; not over and over, when the server let the room go on without it.
+  const STARVED_MS = 1500;
+  const STARVED_AGAIN_MS = 20000;
+  function noteStarved (starving) {
+    const now = performance.now();
+    const atEnd = video.ended || filmTime() > S.media.duration - 1;
+    if (!starving || S.bufferingSent || atEnd) { S.starvedSince = 0; return; }
+    if (!S.starvedSince) S.starvedSince = now;
+    if (now - S.starvedSince < STARVED_MS || now - (S.starvedSent || -Infinity) < STARVED_AGAIN_MS) return;
+    S.starvedSent = now;
+    reportBuffering(true);
+  }
+
   function syncTick () {
     if (!S.joined || !S.media || !S.streamId) return;
     if (video.readyState < 1) { noteNoData(); return; }
@@ -629,6 +647,7 @@
     const expected = expectedPosition();
     const drift = filmTime() - expected;
     const starving = running && video.readyState < 3; // buffering: let the buffering report handle it
+    noteStarved(starving);
     if (!video.seeking && !starving) {
       if (Math.abs(drift) > (running ? 1.0 : 0.15)) seekFilm(expected);
       else if (running && Math.abs(drift) > 0.1) setRate(drift > 0 ? 0.95 : 1.05);
@@ -1214,7 +1233,7 @@
   function wake () {
     el.stage.classList.remove('idle');
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => { if (roomRunning() && !S.dragging && el.subsQuickMenu.hidden && !el.chatBox.contains(document.activeElement)) el.stage.classList.add('idle'); }, 2500);
+    idleTimer = setTimeout(() => { if (roomRunning() && !S.dragging && !el.chatBox.contains(document.activeElement)) el.stage.classList.add('idle'); }, 2500);
   }
   el.stage.addEventListener('mousemove', wake);
   el.stage.addEventListener('touchstart', wake, { passive: true });
@@ -2627,6 +2646,7 @@
     if (stream) stream.getTracks().forEach((tr) => tr.stop());
     if (tell) send({ type: 'share_stop' });
     for (const peer of peers.values()) applyLocalTracks(peer);
+    applyFilmVolume(); // someone took the screen over: theirs is heard, mine was not
     renderScreen();
   }
   function onScreen (msg) {
@@ -2857,8 +2877,6 @@
   function renderAssFxField () {
     el.assFxField.hidden = !assTrack();
     el.assFx.checked = !!prefs.assFx;
-    el.quickAssFxField.hidden = el.assFxField.hidden;
-    el.quickAssFx.checked = el.assFx.checked;
   }
   // JASSUB calls transferControlToOffscreen on its canvas, which a canvas
   // allows only once ever. Every new instance therefore gets a fresh canvas
@@ -2985,7 +3003,9 @@
     return true;
   }
 
-  async function ensureCues (trackId) {
+  // A subtitle that did not arrive (a busy link) is asked for again while it is still chosen.
+  const CUE_RETRIES_S = [2, 5, 15, 30];
+  async function ensureCues (trackId, tries = 0) {
     if (!trackId || S.cues.has(trackId)) return;
     S.cues.set(trackId, []);
     try {
@@ -2993,7 +3013,38 @@
       S.cues.set(trackId, data.cues || []);
     } catch (err) {
       S.cues.delete(trackId);
-      toast(errorText(err), 'error');
+      const chosen = trackId === S.primary || trackId === S.secondary;
+      if (!chosen || err.status === 404) return; // another one was chosen, or it was deleted
+      if (tries < CUE_RETRIES_S.length) setTimeout(() => {
+        if (trackId === S.primary || trackId === S.secondary) ensureCues(trackId, tries + 1);
+      }, CUE_RETRIES_S[tries] * 1000);
+      else toast(errorText(err), 'error');
+    }
+  }
+
+  // ---- which subtitle comes up by itself: the one I chose for this film before (a reload, the
+  // next evening), otherwise the best one in my language. A "forced" track has only the signs and
+  // the foreign lines, so it is the last choice, though files often list it first.
+  const PICKS_KEEP = 100;
+  const isForced = (tr) => !!tr.forced || /\bforced\b|\bzorunlu\b/i.test(tr.label || '');
+  function subtitleRank (tr) {
+    const made = tr.source === 'embedded' ? 0 : tr.hashMatch || tr.source === 'aligned' ? 1 : tr.source === 'ai' ? 3 : 2;
+    return made + (isForced(tr) ? 10 : 0);
+  }
+  function autoPick (slot, lang, taken) {
+    const mine = S.media && prefs.picks[S.media.mediaKey];
+    const before = mine && S.tracks.find((tr) => tr.id === mine[slot] && tr.id !== taken);
+    if (before) return before.id;
+    const fit = S.tracks.filter((tr) => tr.lang === lang && tr.id !== taken);
+    return fit.length ? fit.reduce((best, tr) => (subtitleRank(tr) < subtitleRank(best) ? tr : best)).id : '';
+  }
+  function keepPick () {
+    if (!S.media) return;
+    prefs.picks[S.media.mediaKey] = { primary: S.primary, secondary: S.secondary, used: Date.now() };
+    const keys = Object.keys(prefs.picks);
+    if (keys.length > PICKS_KEEP) {
+      keys.sort((a, b) => (prefs.picks[a].used || 0) - (prefs.picks[b].used || 0));
+      for (const old of keys.slice(0, keys.length - PICKS_KEEP)) delete prefs.picks[old];
     }
   }
 
@@ -3012,18 +3063,12 @@
           swapped = true;
         }
       }
-      if (swapped) savePrefs();
+      if (swapped) { keepPick(); savePrefs(); }
     }
     if (S.primary && !ids.has(S.primary)) S.primary = '';
     if (S.secondary && !ids.has(S.secondary)) S.secondary = '';
-    if (!S.primary && prefs.primaryLang) {
-      const match = tracks.find((tr) => tr.lang === prefs.primaryLang);
-      if (match) S.primary = match.id;
-    }
-    if (!S.secondary && prefs.secondaryLang) {
-      const match = tracks.find((tr) => tr.lang === prefs.secondaryLang && tr.id !== S.primary);
-      if (match) S.secondary = match.id;
-    }
+    if (!S.primary && prefs.primaryLang) S.primary = autoPick('primary', prefs.primaryLang, S.secondary);
+    if (!S.secondary && prefs.secondaryLang) S.secondary = autoPick('secondary', prefs.secondaryLang, S.primary);
     ensureCues(S.primary);
     ensureCues(S.secondary);
     syncAssFx();
@@ -3042,6 +3087,7 @@
       S.secondary = trackId;
       prefs.secondaryLang = track ? track.lang : '';
     }
+    keepPick();
     savePrefs();
     ensureCues(trackId);
     syncAssFx();
@@ -3393,7 +3439,10 @@
       const could = S.canLibrary;
       S.canLibrary = !!status.canLibrary;
       S.libraryConfigured = !!status.libraryConfigured;
-      S.canChangeMedia = status.canChangeMedia !== false;
+      if (S.canChangeMedia !== (status.canChangeMedia !== false)) {
+        S.canChangeMedia = !S.canChangeMedia;
+        renderTracks();
+      }
       if (S.canLibrary && !could && S.libraryConfigured) loadLibrary();
       S.osEnabled = !!status.osEnabled;
       S.torrent = status.torrent;
@@ -3404,6 +3453,7 @@
       if (status.progress) S.progress = status.progress;
       renderMediaPanel();
       if (S.isHost) startShare();
+      renderAudienceShare();
       renderUpdate(status.update);
       if (status.ai) { AI.status = status.ai; renderAi(); }
       if (ALIGN.allowed !== !!status.canAlign) { ALIGN.allowed = !!status.canAlign; renderTracks(); }
@@ -3513,6 +3563,35 @@
       document.execCommand('copy');
     }
     toast(t('share_copied'));
+  });
+  // Viewers get a share pane too: the room link they came in with (copy + QR),
+  // what is playing and where it is. Gate settings stay host-only.
+  function renderAudienceShare () {
+    if (!el.audienceShare) return;
+    el.audienceShare.hidden = S.isHost;
+    if (S.isHost) return;
+    el.audienceLink.value = location.href;
+    el.audienceNow.textContent = S.media
+      ? t('share_now_playing', { title: S.media.title, at: fmtTime(filmTime()), total: fmtTime(S.media.duration || 0) })
+      : t('share_no_film');
+  }
+  el.audienceCopy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(el.audienceLink.value); }
+    catch { el.audienceLink.select(); document.execCommand('copy'); }
+    toast(t('share_copied'));
+  });
+  el.audienceQrToggle.addEventListener('click', () => {
+    const show = el.audienceQrWrap.hidden;
+    el.audienceQrWrap.hidden = !show;
+    el.audienceQrToggle.setAttribute('aria-expanded', String(show));
+    if (!show || typeof qrcode !== 'function') return;
+    const qr = qrcode(0, 'M'); qr.addData(location.href); qr.make();
+    const quiet = 2; const n = qr.getModuleCount();
+    const scale = Math.ceil(264 / (n + quiet * 2)); const size = (n + quiet * 2) * scale;
+    el.audienceQrCanvas.width = size; el.audienceQrCanvas.height = size;
+    const ctx = el.audienceQrCanvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size, size); ctx.fillStyle = '#000';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
   });
   el.tsOpen.addEventListener('click', async () => {
     try {
@@ -4824,6 +4903,7 @@
     prefs.panelTab = name; savePrefs();
     document.querySelectorAll('.panel-tab').forEach((b) => b.classList.toggle('on', b.dataset.panel === name));
     document.querySelectorAll('.panel-pane').forEach((p) => { p.hidden = p.dataset.pane !== name; });
+    if (name === 'share') renderAudienceShare();
   }
   function initPanel () {
     const pane = (n) => document.querySelector(`.panel-pane[data-pane="${n}"]`);
@@ -5143,12 +5223,6 @@
     if (words[i].replace(/ /g, '').length < 10 || count.get(words[i]) > 1) { keys.push(['align_short']); warn = true; }
     AP.note = { keys, warn };
     AP.follow = !AP.query; // while searching the list stays where the line was found
-    for (const [quick, main] of [[el.quickPrimarySel, el.primarySel], [el.quickSecondarySel, el.secondarySel]]) {
-      quick.replaceChildren(...[...main.options].map((o) => o.cloneNode(true)));
-      quick.value = main.value;
-    }
-    el.quickAssFxField.hidden = el.assFxField.hidden;
-    el.quickAssFx.checked = el.assFx.checked;
     renderOffsets();
     renderAlign(true);
   });
@@ -5563,13 +5637,12 @@
   // ---------------------------------------------------------------- layered controls
   // Wide windows keep every control in the bar. Narrow windows (and landscape
   // phones) keep play / seek / time / volume / fullscreen resident; mic, cam,
-  // share, chat, subtitles, pen, lock and mute-all move into a panel below the
+  // share, chat, pen, lock and mute-all move into a panel below the
   // stage, so opening it never covers the picture.
   const narrowControls = window.matchMedia('(max-width: 1099px), (orientation: landscape) and (max-height: 500px)');
   const moreNodes = [
     document.querySelector('.ctl-social'),
     document.querySelector('.ctl-host'),
-    document.querySelector('.subs-quick-group'),
     el.pipBtn,
     el.toolbarToggle,
   ].filter(Boolean);
@@ -6005,6 +6078,7 @@
     el.osOff.hidden = S.osEnabled;
     el.addonSubs.hidden = !(B.enabled && S.media && S.media.content);
     el.filmTitle.textContent = S.media ? S.media.title : '';
+    renderAudienceShare();
     renderMediaInfo();
     renderNext();
     renderAudioTracks();
@@ -6150,6 +6224,7 @@
       }
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'ghost'; del.textContent = t('delete');
+      del.hidden = !S.canChangeMedia;
       del.addEventListener('click', async () => {
         if (!confirm(t('confirm_delete'))) return;
         try { await api(`/api/subtitles/${track.id}`, { method: 'DELETE' }); } catch (err) { toast(errorText(err), 'error'); }
@@ -6166,7 +6241,6 @@
       doc.documentElement.style.setProperty('--sub-bottom', `${prefs.bottom}%`);
     }
     el.sizeRange.value = prefs.fontSize;
-    el.quickSizeRange.value = prefs.fontSize;
     el.bottomRange.value = prefs.bottom;
     paintRanges();
   }
@@ -6464,7 +6538,7 @@
   const endTouchThumb = () => { if (THUMB.touch || !THUMB.hover) hideThumb(); THUMB.touch = false; };
   for (const name of ['change', 'pointerup', 'pointercancel', 'touchend']) el.seekBar.addEventListener(name, endTouchThumb);
 
-  // ---- zh.12 UI: empty-state pick, drawing entry, subtitle quick menu, QR fold ----
+  // ---- zh.12 UI: empty-state pick, drawing entry, QR fold ----
   el.emptyPick.addEventListener('click', () => {
     showPanel('pick'); setPanelOpen(true); el.panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
@@ -6472,19 +6546,6 @@
     el.toolbar.hidden = !el.toolbar.hidden;
     el.toolbarToggle.setAttribute('aria-expanded', String(!el.toolbar.hidden));
     el.toolbarToggle.classList.toggle('on', !el.toolbar.hidden);
-  });
-  el.subsQuickBtn.addEventListener('click', () => { el.subsQuickMenu.hidden = !el.subsQuickMenu.hidden; wake(); });
-  document.addEventListener('click', (e) => {
-    if (!el.subsQuickMenu.hidden && !e.target.closest('.subs-quick-group')) el.subsQuickMenu.hidden = true;
-  });
-  el.quickPrimarySel.addEventListener('change', () => selectTrack('primary', el.quickPrimarySel.value));
-  el.quickSecondarySel.addEventListener('change', () => selectTrack('secondary', el.quickSecondarySel.value));
-  el.quickAssFx.addEventListener('change', () => {
-    el.assFx.checked = el.quickAssFx.checked;
-    el.assFx.dispatchEvent(new Event('change'));
-  });
-  el.quickSizeRange.addEventListener('input', () => {
-    prefs.fontSize = Number(el.quickSizeRange.value); savePrefs(); renderSubStyle();
   });
   el.qrToggle.addEventListener('click', () => {
     el.qrWrap.hidden = !el.qrWrap.hidden;

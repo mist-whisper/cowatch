@@ -1083,8 +1083,7 @@ button.primary:hover { background: var(--accent-hover); border-color: var(--acce
 .seek input::-moz-range-thumb { width: 15px; height: 15px; background: var(--accent); }
 .seek-pic { border-radius: var(--radius-s); border-color: rgba(255,255,255,.35); }
 .seek-time { background: var(--glass); backdrop-filter: blur(10px); border-radius: var(--radius-s); }
-.av-menu, .subs-quick { background: var(--glass); backdrop-filter: blur(18px); border-radius: var(--radius); }
-.subs-quick { left: auto; right: 0; width: 280px; }
+.av-menu { background: var(--glass); backdrop-filter: blur(18px); border-radius: var(--radius); }
 .sub.secondary { color: #BFE0FF; }
 
 /* drawing entry: toolbar collapsed by default */
@@ -1158,7 +1157,6 @@ input:not([type=range]):not([type=file]), select, button, a.button { border-radi
   .ctl-social, .ctl-host { margin-left: 6px; padding-left: 6px; }
   .bar .volume { width: 56px; }
   .seek { height: 26px; } .seek-track { top: 11px; }
-  .subs-quick { width: min(300px, 86vw); max-height: 72dvh; overflow-y: auto; }
   .toolbar-toggle { width: 44px; height: 44px; }
   .side { bottom: 96px; }
 }
@@ -1180,7 +1178,6 @@ input:not([type=range]):not([type=file]), select, button, a.button { border-radi
   .join-card h1 { font-size: 34px; }
   .beam-hero { height: 88px; }
   .overlay { padding: 10px; }
-  .subs-quick { width: min(300px, 88vw); }
   .share-card { flex-direction: column; }
   #copyLink { width: 100%; padding: 11px; }
   .qr { display: block; }
@@ -1263,7 +1260,7 @@ input[type=range]::-moz-range-track { height: 3px; border-radius: 2px; backgroun
 input[type=range]::-moz-range-progress { height: 3px; border-radius: 2px; background: var(--accent-soft); }
 input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #d7e5f5; border: none; }
 .bar .volume { width: 72px; }
-.card input[type=range], .subs-quick input[type=range] { width: 100%; max-width: 300px; }
+.card input[type=range] { width: 100%; max-width: 300px; }
 
 .seek-track { height: 5px; }
 .seek-bar:hover .seek-track, .seek-bar.dragging .seek-track { height: 7px; }
@@ -1331,7 +1328,6 @@ button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
   .bar { overflow-x: auto; scrollbar-width: none; }
   .bar::-webkit-scrollbar { display: none; }
   .ctl-group { flex: none; }
-  .subs-quick { max-height: 62dvh; overflow-y: auto; }
   .settings-card, .setup-card { max-height: calc(100dvh - 20px); overflow-y: auto; }
 }
 
@@ -1357,7 +1353,6 @@ button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
   .stage.idle .chat-peek { bottom: 72px; }
   .chat-quick { bottom: 76px; }
   .stage:not(.idle) .subs { bottom: max(var(--sub-bottom), 132px); }
-  .subs-quick { max-height: 76dvh; }
   .resume-asks { bottom: 84px; }
   .settings-card, .setup-card { max-height: calc(100dvh - 16px); overflow-y: auto; }
 }
@@ -1421,9 +1416,7 @@ button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
 .controls-more-inner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .controls-more-inner .ctl-social, .controls-more-inner .ctl-host {
   margin-left: 0; padding-left: 0; border-left: 0; }
-.controls-more-inner .av-menu, .controls-more-inner .subs-quick {
-  position: static; width: min(280px, 100%); margin-top: 6px; }
-.controls-more-inner .toolbar-toggle { position: static; flex: none; }
+.controls-more-inner .av-menu, .controls-more-inner.controls-more-inner .toolbar-toggle { position: static; flex: none; }
 .ctl-placeholder { display: none !important; }
 
 /* PWA: first-entry banner and the share-pane card (join hint stays). */
@@ -1490,3 +1483,10 @@ button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
   .controls-more-inner::-webkit-scrollbar { display: none; }
   .share-asks.gate-asks { bottom: 84px; }
 }
+
+/* ---- zh.19: panel tabs / chat dock root cause ----
+   controlsMore + chatStrip were grid items of .watch, pushing chatDock to a
+   zero-height row; its head overflowed above the panel tabs. They now live
+   inside stageWrap and chatDock is stageWrap's only sibling. While the dock
+   column is open the quick strip below the stage would duplicate its form. */
+.watch.docked .chat-strip { display: none; }
