@@ -1,4 +1,5 @@
 import asyncio
+import pathlib
 import hashlib
 import logging
 import re
@@ -205,21 +206,18 @@ def test_ota_endpoints_are_host_only(monkeypatch):
     with TestClient(app, cookies={"cw_key": KEY}) as guest:
         assert guest.get("/api/update/state").status_code == 403
         assert guest.post("/api/update/install").status_code == 403
+        assert guest.post("/api/update/check").status_code == 403
     with TestClient(app, **HOST) as host:
         state = host.get("/api/update/state").json()
         assert "install" in state and state["install"]["state"] in (
             "idle", "downloading", "verifying", "installing", "failed", "done")
 
 
-def test_ota_helper_logs_verifies_and_never_half_installs():
-    helper = updates.HELPER_PS1
-    assert "update.log" not in helper  # the log path is passed in, not hard-coded
-    assert "$LogFile" in helper and "Write-Log" in helper
-    assert "Stop-Process" in helper  # closes the running app itself
-    assert "ota-check" in helper  # proves the exe is writable before installing
-    assert "aborting before install" in helper
-    assert "ExpectedVersion" in helper and "ProductVersion" in helper
-    assert "manual download from the release page" in helper
+def test_ota_opens_the_setup_wizard_not_a_silent_helper():
+    assert not hasattr(updates, "HELPER_PS1")
+    src = pathlib.Path(updates.__file__).read_text(encoding="utf-8")
+    assert "VERYSILENT" not in src and "powershell" not in src.lower()
+    assert updates.FIRST_DELAY_S == 0  # checked at startup, not half a minute in
 
 
 def test_ota_failure_leaves_a_log_and_a_note(tmp_path, monkeypatch):

@@ -1460,3 +1460,33 @@ button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
   .controls-more { padding: 6px 8px; }
   .pwa-banner { margin: 6px 8px 0; padding: 7px 10px; }
 }
+
+/* ---- zh.18: layout audit fixes ---- */
+/* Root cause: .panel-pane{display:grid} beat the UA [hidden] rule, so every
+   pane stacked at once (chat title/input leaked into other tabs). */
+.panel-pane[hidden], .panel-body[hidden], .controls-more[hidden],
+.chat-strip [hidden], .pwa-banner[hidden], .pwa-install[hidden] { display: none !important; }
+/* Root cause: .share-asks{top:42px} came after .gate-asks{top:auto} at equal
+   specificity, so top+bottom stretched the approval card full height. */
+.share-asks.gate-asks { top: auto; bottom: 92px; left: auto; right: 12px; transform: none;
+  width: min(320px, calc(100% - 24px)); max-height: calc(100% - 120px); overflow-y: auto; }
+.gate-asks .share-ask { height: auto; }
+.gate-asks .share-ask .row { justify-content: flex-end; }
+/* PWA home-screen prompts are for phones only; desktop never sees them. */
+@media (min-width: 901px) and (pointer: fine) {
+  .pwa-banner, .pwa-share { display: none !important; }
+}
+.pwa-banner { flex-wrap: wrap; }
+.pwa-banner button { flex: none; white-space: nowrap; }
+.panel-head { align-items: center; }
+.panel-tabs { align-items: center; }
+.bar { flex-wrap: nowrap; }
+.bar .ctl-group, .bar .ctl-right { flex: none; }
+@media (orientation: landscape) and (max-height: 500px) {
+  /* More panel is one row: the stage gives up only that row's height. */
+  .layout:has(.controls-more:not([hidden])) .stage {
+    width: min(100%, calc((100dvh - 108px) * 16 / 9)); }
+  .controls-more-inner { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .controls-more-inner::-webkit-scrollbar { display: none; }
+  .share-asks.gate-asks { bottom: 84px; }
+}
