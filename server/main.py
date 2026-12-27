@@ -1601,6 +1601,20 @@ class FreshStaticFiles(StaticFiles):
         return response
 
 
+
+@app.get("/sw.js", include_in_schema=False)
+async def service_worker():
+    # Served from the root so its scope covers the room page, not just /static.
+    return FileResponse(cfg.web_dir / "sw.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
+
+
+@app.get("/manifest.webmanifest", include_in_schema=False)
+async def manifest():
+    return FileResponse(cfg.web_dir / "manifest.webmanifest",
+                        media_type="application/manifest+json",
+                        headers={"Cache-Control": "no-cache"})
+
 app.mount("/static", FreshStaticFiles(directory=cfg.web_dir), name="static")
 
 HLS_FILE = re.compile(r"^(index\.m3u8|init\.mp4|seg_\d{5}\.m4s)$")

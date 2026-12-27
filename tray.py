@@ -139,7 +139,9 @@ def main() -> None:
     import run
     from server.version import VERSION
 
-    text = TEXTS[ui_lang()]
+    lang = ui_lang()
+    text = TEXTS[lang]
+    brand = "同映" if lang == "zh" else "Co-Watch"
     launcher = run.Launcher()
     state = {"opened": False, "failed": False}
 
@@ -149,7 +151,7 @@ def main() -> None:
         except Exception:  # keep the tray, so the user can read why and quit
             traceback.print_exc()
             state["failed"] = True
-            icon.notify(text["failed"].format(log=log), "Co-Watch")
+            icon.notify(text["failed"].format(log=log), brand)
 
     def open_when_up() -> None:
         while launcher.local_link is None and not state["failed"]:
@@ -170,9 +172,9 @@ def main() -> None:
     def copy_link(_icon=None, _item=None) -> None:
         if launcher.friend_link:
             copy_text(launcher.friend_link)
-            icon.notify(text["copied"], "Co-Watch")
+            icon.notify(text["copied"], brand)
         else:
-            icon.notify(text["no_link"], "Co-Watch")
+            icon.notify(text["no_link"], brand)
 
     def quit_app(_icon=None, _item=None) -> None:
         launcher.stop()
@@ -192,7 +194,7 @@ def main() -> None:
                 text["update"].format(version=update_version["version"]), open_settings))
         items += [
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem(f"Co-Watch {VERSION}", lambda _icon, _item: None, enabled=False),
+            pystray.MenuItem(f"{brand} {VERSION}", lambda _icon, _item: None, enabled=False),
             pystray.MenuItem(text["quit"], quit_app),
         ]
         return pystray.Menu(*items)
@@ -215,10 +217,10 @@ def main() -> None:
             if latest and latest["version"] != update_version["version"]:
                 update_version["version"] = latest["version"]
                 icon.menu = build_menu()
-                icon.notify(text["update_found"].format(version=latest["version"]), "Co-Watch")
+                icon.notify(text["update_found"].format(version=latest["version"]), brand)
             time.sleep(24 * 3600)
 
-    icon = pystray.Icon("CoWatch", draw_icon(64), "Co-Watch", menu=build_menu())
+    icon = pystray.Icon("CoWatch", draw_icon(64), brand, menu=build_menu())
     worker = threading.Thread(target=serve, name="server", daemon=True)
     worker.start()
     threading.Thread(target=open_when_up, daemon=True).start()

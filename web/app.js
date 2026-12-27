@@ -64,7 +64,7 @@
     stageWrap: $('#stageWrap'), miniBack: $('#miniBack'), miniClose: $('#miniClose'), pipBtn: $('#pipBtn'),
     awayMsg: $('#awayMsg'), pipReturn: $('#pipReturn'),
     chatBtn: $('#chatBtn'), chatBadge: $('#chatBadge'), chatBox: $('#chatBox'), chatClose: $('#chatClose'),
-    chatLog: $('#chatLog'), chatForm: $('#chatForm'), chatInput: $('#chatInput'), chatPeek: $('#chatPeek'), chatQuickForm: $('#chatQuickForm'), chatQuickInput: $('#chatQuickInput'), panel: $('#panel'), panelBody: $('#panelBody'), panelToggle: $('#panelToggle'), memberList: $('#memberList'), pendingList: $('#pendingList'), pendingHead: $('#pendingHead'), panelChatLog: $('#panelChatLog'), browseCard: $('#browseCard'), mediaCard: $('#mediaCard'), subsCard: $('#subsCard'), addonsToggle: $('#addonsToggle'), gateSummary: $('#gateSummary'),
+    chatLog: $('#chatLog'), chatForm: $('#chatForm'), chatInput: $('#chatInput'), chatPeek: $('#chatPeek'), chatQuickForm: $('#chatQuickForm'), chatQuickInput: $('#chatQuickInput'), panel: $('#panel'), panelBody: $('#panelBody'), panelToggle: $('#panelToggle'), memberList: $('#memberList'), pendingList: $('#pendingList'), pendingHead: $('#pendingHead'), panelChatLog: $('#panelChatLog'), panelChatForm: $('#panelChatForm'), panelChatInput: $('#panelChatInput'), pwaInstall: $('#pwaInstall'), pwaInstallText: $('#pwaInstallText'), pwaInstallBtn: $('#pwaInstallBtn'), chatStrip: $('#chatStrip'), browseCard: $('#browseCard'), mediaCard: $('#mediaCard'), subsCard: $('#subsCard'), addonsToggle: $('#addonsToggle'), gateSummary: $('#gateSummary'),
     watch: $('#watch'), chatDock: $('#chatDock'),
     chatName: $('#chatName'), chatTabs: $('#chatTabs'), chatTabChat: $('#chatTabChat'), chatTabAlign: $('#chatTabAlign'),
     alignPane: $('#alignPane'), alignTitle: $('#alignTitle'), alignSlot: $('#alignSlot'), alignSearch: $('#alignSearch'),
@@ -307,8 +307,8 @@
         break;
       case 'pong': onPong(msg); break;
       case 'kicked': onKicked(); break;
-      case 'gate': S.gateWaiting = msg.waiting || []; renderGateAsks(); break;
-      case 'joined_notice': if (S.isHost) toast(t('joined_notice', { name: msg.name })); break;
+      case 'gate': { const fresh = (msg.waiting || []).filter((w) => !S.gateWaiting.some((o) => o.viewer === w.viewer)); S.gateWaiting = msg.waiting || []; renderGateAsks(); if (amTrusted()) fresh.forEach((w) => notifyRoom(t('app_title'), t('gate_ask', { name: w.name }))); break; }
+      case 'joined_notice': if (S.isHost) { toast(t('joined_notice', { name: msg.name })); notifyRoom(t('app_title'), t('joined_notice', { name: msg.name })); } break;
       case 'force_av': onForceAv(msg); break;
       case 'repair': onRepair(); break;
       case 'state': {
@@ -4630,7 +4630,7 @@
   const CHAT_PEEK_MS = 7000;
   const CHAT_PEEK_MAX = 3;
   // Where the column fits: beside the film on a wide screen, under it on a phone held upright.
-  const dockScreen = window.matchMedia('(min-width: 1100px), (max-width: 640px)');
+  const dockScreen = window.matchMedia('(min-width: 1100px)');
 
   // Web addresses in a message become links (new tab, no referrer); everything else stays plain
   // text, built node by node, never as HTML. Only http and https: "javascript:" stays text.
@@ -4790,6 +4790,14 @@
     e.preventDefault();
     if (chatDocked()) el.chatInput.blur(); else setChat(false); // the column stays, the panel goes
   });
+  el.panelChatForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = el.panelChatInput.value.trim();
+    if (!text) return;
+    if (!S.connected) { toast(t('chat_offline'), 'error'); return; }
+    send({ type: 'chat', text });
+    el.panelChatInput.value = '';
+  });
   el.chatForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = el.chatInput.value.trim();
@@ -4823,7 +4831,7 @@
       b.addEventListener('click', () => { showPanel(b.dataset.panel); setPanelOpen(true); }));
     el.panelToggle.addEventListener('click', () => setPanelOpen(!prefs.panelOpen));
     showPanel(prefs.panelTab || 'pick');
-    setPanelOpen(prefs.panelOpen !== false);
+    setPanelOpen(prefs.panelOpen !== false && !window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches);
   }
   function setPanelOpen (open) {
     prefs.panelOpen = open; savePrefs();
@@ -5590,6 +5598,36 @@
       else if (now.state === 'waiting') { state = now; gateWaitedBase = now.waitedS || 0; gateWaitedAt = Date.now(); }
     }, 2000);
   }
+  // ---- PWA: offline shell, home-screen install, room notifications ----
+  const notifyRoom = (title, body) => {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (!document.hidden && !window.matchMedia('(display-mode: standalone)').matches) return;
+    try { new Notification(title, { body, icon: '/static/favicon.svg' }); } catch { /* unsupported */ }
+  };
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    const v = new URL(document.currentScript ? document.currentScript.src : location.href).searchParams.get('v') || '';
+    navigator.serviceWorker.register(`/sw.js?v=${encodeURIComponent(v)}`).catch(() => {});
+  }
+  window.addEventListener('offline', () => toast(t('pwa_offline'), 'error'));
+  let installPrompt = null;
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const showInstallHint = () => {
+    if (standalone || !el.pwaInstall) return;
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    if (!ios && !installPrompt) return;
+    el.pwaInstallText.textContent = t(ios ? 'pwa_install_ios' : 'pwa_install_android');
+    el.pwaInstallBtn.hidden = ios;
+    el.pwaInstall.hidden = false;
+  };
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; showInstallHint(); });
+  if (el.pwaInstallBtn) el.pwaInstallBtn.addEventListener('click', async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    installPrompt = null; el.pwaInstall.hidden = true;
+  });
+  showInstallHint();
+
   async function gateBoot () {
     const state = await gateState();
     if (state.state === 'host' || state.state === 'approved') {
@@ -5611,7 +5649,7 @@
         const card = document.createElement('div');
         card.className = 'share-ask';
         const p = document.createElement('span');
-        p.textContent = t('gate_ask', { name: w.name });
+        p.textContent = `${t('gate_ask', { name: w.name })} · ${t('gate_waited', { s: w.waitedS || 0 })}`;
         card.appendChild(p);
         const row = document.createElement('div');
         row.className = 'row';

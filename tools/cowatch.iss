@@ -58,12 +58,13 @@ chinesesimplified.RunningNormalHint=先从系统托盘退出同映，再点这�
 chinesesimplified.RunningForce=强制结束进程并安装
 chinesesimplified.RunningForceHint=放映会中断，正在观看的观众会掉线。
 chinesesimplified.RunningCancel=取消安装
+chinesesimplified.ExeLocked=同映的程序文件仍被占用，无法替换。请先从系统托盘退出同映，再重新运行安装程序。
 chinesesimplified.StillRunning=同映还在运行。请先从系统托盘退出同映，再重试。
 chinesesimplified.CleanupTitle=缓存与设置
 chinesesimplified.CleanupText=默认什么都不清。勾选的会在安装完成后清理。
 chinesesimplified.CleanupPlayback=清播放缓存（HLS 分段、缩略图、种子缓存）
 chinesesimplified.CleanupSubs=清字幕缓存（本地字体文件夹保留）
-chinesesimplified.CleanupReset=重置全部设置（设置、门禁、副放映员、房间密钥全清，旧链接失效）
+chinesesimplified.CleanupReset=重置全部设置（设置、门禁、管理员、房间密钥全清，旧链接失效）
 chinesesimplified.ResetConfirm=确定重置全部设置吗？旧的房间链接将全部失效，这一步不能撤销。
 chinesesimplified.DataDirLabel=数据目录：%1
 chinesesimplified.OpenDataDir=打开文件夹
@@ -78,6 +79,7 @@ english.RunningNormalHint=Quit Co-Watch from the system tray first, then click t
 english.RunningForce=Force-close it and install
 english.RunningForceHint=The screening will stop and viewers will be disconnected.
 english.RunningCancel=Cancel the installation
+english.ExeLocked=The Co-Watch program file is still in use and cannot be replaced. Quit Co-Watch from the system tray, then run the installer again.
 english.StillRunning=Co-Watch is still running. Quit it from the system tray, then try again.
 english.CleanupTitle=Cache and settings
 english.CleanupText=Nothing is cleared by default. Ticked items are cleared after installing.
@@ -98,6 +100,7 @@ turkish.RunningNormalHint=Önce sistem tepsisinden Co-Watch'ı kapatın, sonra b
 turkish.RunningForce=Zorla kapatıp kur
 turkish.RunningForceHint=Gösterim durur ve izleyicilerin bağlantısı kesilir.
 turkish.RunningCancel=Kurulumu iptal et
+turkish.ExeLocked=Co-Watch program dosyası hâlâ kullanımda ve değiştirilemiyor. Sistem tepsisinden kapatıp kurulumu tekrar çalıştırın.
 turkish.StillRunning=Co-Watch hâlâ çalışıyor. Sistem tepsisinden kapatıp tekrar deneyin.
 turkish.CleanupTitle=Önbellek ve ayarlar
 turkish.CleanupText=Varsayılan olarak hiçbir şey temizlenmez. İşaretlenenler kurulumdan sonra temizlenir.
@@ -118,6 +121,7 @@ russian.RunningNormalHint=Сначала выйдите из Co-Watch в сис�
 russian.RunningForce=Принудительно завершить и установить
 russian.RunningForceHint=Показ остановится, зрители отключатся.
 russian.RunningCancel=Отменить установку
+russian.ExeLocked=Файл программы Co-Watch всё ещё занят и не может быть заменён. Выйдите из Co-Watch в трее и запустите установщик снова.
 russian.StillRunning=Co-Watch всё ещё работает. Выйдите из него в системном трее и повторите.
 russian.CleanupTitle=Кэш и настройки
 russian.CleanupText=По умолчанию ничего не очищается. Отмеченное очистится после установки.
@@ -311,7 +315,29 @@ begin
     Result := AskAboutRunningApp;
 end;
 
+{ The exe itself must be replaceable before any file is touched: zh.14
+  installed around a locked CoWatch.exe and left the old build in place.
+  Renaming it aside and back proves it is writable; if that fails the
+  install stops here instead of half-installing. }
+function ExeWritable: Boolean;
+var
+  Exe, Tmp: String;
+begin
+  Exe := ExpandConstant('{app}\CoWatch.exe');
+  Tmp := Exe + '.zh16tmp';
+  Result := True;
+  if FileExists(Exe) then
+  begin
+    DeleteFile(Tmp);
+    Result := RenameFile(Exe, Tmp);
+    if Result then
+      Result := RenameFile(Tmp, Exe);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Tries: Integer;
 begin
   Result := '';
   if AppRunning then
@@ -320,6 +346,17 @@ begin
       KillApp
     else
       Result := CustomMessage('StillRunning');
+  end;
+  if Result = '' then
+  begin
+    Tries := 0;
+    while (not ExeWritable) and (Tries < 10) do
+    begin
+      Sleep(500);
+      Tries := Tries + 1;
+    end;
+    if not ExeWritable then
+      Result := CustomMessage('ExeLocked');
   end;
 end;
 

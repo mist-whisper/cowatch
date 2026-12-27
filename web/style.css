@@ -1361,3 +1361,38 @@ button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
   .resume-asks { bottom: 84px; }
   .settings-card, .setup-card { max-height: calc(100dvh - 16px); overflow-y: auto; }
 }
+
+/* ---- zh.16: PWA, admin wording, phone second pass ---- */
+/* Chat input and bubbles live below the stage, never over the picture. */
+.chat-strip { display: grid; gap: 6px; padding: 8px 2px 0; }
+.chat-strip .chat-peek { position: static; width: min(420px, 92%); max-height: 26dvh; overflow: hidden; }
+.chat-strip .chat-quick { position: static; }
+.chat-strip .chat-quick input { background: rgba(13,20,32,.72); }
+.stage.idle ~ .chat-strip .chat-quick { opacity: 1; pointer-events: auto; }
+.pwa-install { display: flex; align-items: center; gap: 10px; margin: 10px 0; padding: 10px 12px;
+  border: 1px solid rgba(76,154,255,.4); border-radius: var(--radius); background: rgba(76,154,255,.1);
+  font-size: var(--fs-sub); color: var(--text); text-align: left; }
+.pwa-install[hidden] { display: none; }
+.pwa-install span { flex: 1; }
+/* Approval: a small card in the bottom-right corner, normal-height buttons. */
+.gate-asks { left: auto; right: 12px; transform: none; bottom: 92px; width: min(320px, calc(100% - 24px)); }
+.gate-asks .share-ask { padding: 10px 12px; }
+.gate-asks .share-ask .row { justify-content: flex-end; gap: 8px; }
+.gate-asks .share-ask button { height: 36px; padding: 0 16px; flex: none; }
+.panel-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.panel-tab { flex: none; white-space: nowrap; }
+.panel-chat-form { display: flex; gap: 8px; }
+.panel-chat-form input { flex: 1; }
+@media (max-width: 640px) and (orientation: portrait) {
+  .member .member-name, .member .role { display: none; }
+  .member { padding: 2px; }
+  .chat-strip { padding: 6px 0 0; }
+  .panel-chat-log { max-height: 44dvh; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .lang-select { display: none; } /* language lives on the join screen */
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .layout:has(.panel:not(.collapsed)) { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); }
+  .panel.collapsed { position: static; }
+  .chat-strip .chat-peek { width: min(380px, 60%); max-height: 22dvh; }
+}
