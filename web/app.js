@@ -5674,7 +5674,8 @@
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const showInstallHint = () => {
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    const available = !standalone && (ios || !!installPrompt);
+    const mobile = /iphone|ipad|ipod|android/i.test(navigator.userAgent) || (window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 900);
+    const available = !standalone && mobile && (ios || !!installPrompt);
     document.querySelectorAll('.pwa-install-copy').forEach((n) => {
       n.textContent = t(ios ? 'pwa_install_ios' : 'pwa_install_android');
     });
@@ -6292,8 +6293,8 @@
   setInterval(phoneSync, 3000);
 
   // ---------------------------------------------------------------- a newer version (server/updates.py)
-  // The server asks GitHub once a day. The host sees the notice in the Share card, the
-  // settings page and the tray; one click downloads, verifies and silently installs it,
+  // The server asks GitHub at startup and once a day. The host sees the notice in the Share card, the
+  // settings page and the tray; one click downloads, verifies and opens the setup wizard,
   // and the release page stays as the manual way.
   const UPD = { latest: null, install: null, timer: null };
   function updateLink (u) {
@@ -6363,6 +6364,13 @@
   }
   const updateBtn = $('#updateInstall');
   if (updateBtn) updateBtn.addEventListener('click', startUpdate);
+  const updateCheckBtn = $('#updateCheck');
+  if (updateCheckBtn) updateCheckBtn.addEventListener('click', async () => {
+    updateCheckBtn.disabled = true;
+    try { const data = await api('/api/update/check', { method: 'POST' }); UPD.install = data.install; renderUpdate(data.update); }
+    catch (err) { toast(errorText(err), 'error'); }
+    updateCheckBtn.disabled = false;
+  });
   function renderVersion (data) {
     const node = $('#settingsVersion');
     if (!node || !data.version) return;

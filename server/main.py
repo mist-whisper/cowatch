@@ -2026,9 +2026,17 @@ async def api_update_state(request: Request):
     return {"update": updates.public_latest(update_check.latest), "install": update_installer.public()}
 
 
+@app.post("/api/update/check")
+async def api_update_check(request: Request):
+    """The host asked to check now instead of waiting for the daily look."""
+    require_local(request)
+    await update_check.check()
+    return {"update": updates.public_latest(update_check.latest), "install": update_installer.public()}
+
+
 @app.post("/api/update/install")
 async def api_update_install(request: Request):
-    """The host clicked update: download, verify and silently install the newer release.
+    """The host clicked update: download, verify and open the setup wizard.
     The installer closes this app and launches the new one, which opens the room."""
     require_local(request)
     if update_check.latest is None:

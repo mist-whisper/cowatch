@@ -1,6 +1,6 @@
 """Is there a newer Co-Watch, and (only when the host asks) install it?
 
-Once, about 30 s after the start, and then once a day, the server asks GitHub for the latest
+At startup, and then once a day, the server asks GitHub for the latest
 release of this fork. Versions compare in full, including the fork's -zh.N suffix, so
 0.4.1-zh.15 prompts a 0.4.1-zh.14 host. The host (and only the host) sees the notice in the
 Share card, the settings page and the tray menu.
@@ -8,10 +8,9 @@ Share card, the settings page and the tray menu.
 Installing is never automatic. When the host clicks update, the installer asset named for
 that exact version is downloaded into the data folder (a .part file, resumed with a Range
 request when a retry finds one), checked against the size and SHA-256 digest GitHub reports
-for the asset, and only then handed to a small detached helper that runs it silently. The
-installer closes this app itself and launches the new one, which opens the room; if the
-installer exits with an error, the helper relaunches the old app and leaves a failure note
-the settings page shows next to the release-page link. A build without a digest, a wrong
+for the asset, and only then opened as the normal setup wizard (no silent install: the
+host clicks through it). The installer closes this app itself and launches the new one,
+which opens the room. A build without a digest, a wrong
 asset name or a download from anywhere but this repo's releases is refused: the release
 page stays the manual way.
 
@@ -44,7 +43,7 @@ REPO = "mist-whisper/cowatch"  # this fork: its own releases, not upstream's
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASE_PAGE = f"https://github.com/{REPO}/releases/tag/"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
-FIRST_DELAY_S = 30
+FIRST_DELAY_S = 0  # check at startup; the settings page can also check on demand
 EVERY_S = 24 * 3600
 TIMEOUT_S = 10
 DOWNLOAD_TIMEOUT_S = 60  # per read; a 98 MB installer on a slow link takes its time
@@ -161,88 +160,6 @@ def can_install() -> bool:
     return sys.platform == "win32" and bool(getattr(sys, "frozen", False))
 
 
-# The detached helper: waits for the silent installer, relaunches the old app if it failed.
-# It must outlive this process (the installer kills CoWatch.exe with its tree), so it is
-# spawned detached and outside the job object; see launch_installer.
-HELPER_PS1 = r"""
-param([string]$Installer, [string]$AppExe, [string]$StateFile, [string]$LogFile, [string]$ExpectedVersion)
-$ErrorActionPreference = 'SilentlyContinue'
-function Write-Log([string]$Message) {
-  $line = ('{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message)
-  Add-Content -LiteralPath $LogFile -Value $line -Encoding utf8
-}
-function Write-State([string]$State, [string]$ErrorCode) {
-  $note = @{ state = $State }
-  if ($ErrorCode) { $note.error = $ErrorCode }
-  $note | ConvertTo-Json | Set-Content -LiteralPath $StateFile -Encoding utf8
-}
-function Start-OldApp {
-  if (Test-Path -LiteralPath $AppExe) {
-    Write-Log "relaunching $AppExe"
-    Start-Process -FilePath $AppExe
-  }
-}
-Write-Log "helper start installer=$Installer app=$AppExe expected=$ExpectedVersion"
-Start-Sleep -Seconds 1
-# Close the running app ourselves and prove the exe is writable before the
-# installer runs: a locked exe must fail here, never half-install.
-$appName = [IO.Path]::GetFileNameWithoutExtension($AppExe)
-Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object {
-  try { $_.Path -eq $AppExe } catch { $false }
-} | ForEach-Object {
-  Write-Log "stopping pid=$($_.Id)"
-  Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
-}
-$deadline = (Get-Date).AddSeconds(10)
-while ((Get-Date) -lt $deadline) {
-  $left = @(Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object {
-    try { $_.Path -eq $AppExe } catch { $false } })
-  if ($left.Count -eq 0) { break }
-  Start-Sleep -Milliseconds 250
-}
-$probe = "$AppExe.ota-check"
-$writable = $false
-if (Test-Path -LiteralPath $AppExe) {
-  try {
-    Move-Item -LiteralPath $AppExe -Destination $probe -Force -ErrorAction Stop
-    Move-Item -LiteralPath $probe -Destination $AppExe -Force -ErrorAction Stop
-    $writable = $true
-  } catch {
-    Write-Log "exe not writable: $($_.Exception.Message)"
-    if ((Test-Path -LiteralPath $probe) -and -not (Test-Path -LiteralPath $AppExe)) {
-      Move-Item -LiteralPath $probe -Destination $AppExe -Force -ErrorAction SilentlyContinue
-    }
-  }
-}
-if (-not $writable) {
-  Write-Log 'aborting before install: exe locked'
-  Write-State 'failed' 'update_install_failed'
-  Start-OldApp
-  exit 1
-}
-Write-Log 'exe writable; running silent installer'
-$p = Start-Process -FilePath $Installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
-$code = if ($null -eq $p) { 'none' } else { $p.ExitCode }
-Write-Log "installer exit=$code"
-$installed = ''
-if (Test-Path -LiteralPath $AppExe) {
-  try { $installed = (Get-Item -LiteralPath $AppExe).VersionInfo.ProductVersion } catch { }
-}
-Write-Log "installed product version=$installed"
-$versionOk = (-not $ExpectedVersion) -or ($installed -like "$ExpectedVersion*") -or
-  ($installed -replace '-zh\.(\d+)$', '.$1' -eq ($ExpectedVersion -replace '-zh\.(\d+)$', '.$1'))
-if ($null -eq $p -or $p.ExitCode -ne 0 -or -not $versionOk) {
-  Write-Log 'install failed; manual download from the release page'
-  Write-State 'failed' 'update_install_failed'
-  Start-OldApp
-  exit 1
-}
-Write-State 'done' ''
-$running = @(Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object {
-  try { $_.Path -eq $AppExe } catch { $false } })
-if ($running.Count -eq 0) { Start-OldApp } else { Write-Log 'new app already running' }
-Write-Log 'helper done'
-"""
 
 
 def append_update_log(directory: Path, message: str) -> None:
@@ -268,33 +185,23 @@ def write_update_note(state_file: Path, state: str, error: Optional[str] = None)
 
 
 def launch_installer(installer: Path, state_file: Path, app_exe: Optional[Path] = None) -> None:
-    """Hand the verified installer to the detached helper and let it close us. Raises
-    UpdateError when this build cannot install itself."""
+    """Open the verified installer as the normal setup wizard. No silent helper:
+    the host clicks through, the installer closes this app and relaunches the
+    new one. Raises UpdateError when this build cannot install itself."""
     if not can_install():
         raise UpdateError("update_manual")
-    app_exe = app_exe or Path(sys.executable)
     state_file.parent.mkdir(parents=True, exist_ok=True)
-    helper = state_file.parent / "install-update.ps1"
-    helper.write_text(HELPER_PS1, encoding="utf-8")
-    log_file = state_file.parent / "update.log"
-    expected = ""
-    m = re.search(r"CoWatch-Setup-(.+)\.exe$", installer.name)
-    if m:
-        expected = m[1]
-    append_update_log(state_file.parent, f"launch helper installer={installer.name} expected={expected}")
+    append_update_log(state_file.parent, f"opening setup wizard installer={installer.name}")
     flags = 0
     if sys.platform == "win32":
         flags = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
                  | 0x01000000)  # CREATE_BREAKAWAY_FROM_JOB: survive the installer's kill
     try:
-        subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper),
-             "-Installer", str(installer), "-AppExe", str(app_exe), "-StateFile", str(state_file),
-             "-LogFile", str(log_file), "-ExpectedVersion", expected],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=flags, close_fds=True)
+        subprocess.Popen([str(installer)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=flags, close_fds=True)
     except OSError as exc:
-        append_update_log(state_file.parent, f"helper launch failed: {exc}")
+        append_update_log(state_file.parent, f"wizard launch failed: {exc}")
         write_update_note(state_file, "failed", "update_install_failed")
         raise UpdateError("update_install_failed") from exc
 

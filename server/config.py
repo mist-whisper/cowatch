@@ -441,5 +441,5 @@ def get_settings() -> Settings:
         ai_translate="everyone" if _str(v, "AI_TRANSLATE").lower() == "everyone" else "trusted",
         update_check=_int(v, "UPDATE_CHECK", 1) != 0,
         update_url=_str(v, "UPDATE_URL") or "https://api.github.com/repos/mist-whisper/cowatch/releases/latest",
-        update_delay_s=_int(v, "UPDATE_DELAY_S", 30),
+        update_delay_s=_int(v, "UPDATE_DELAY_S", 0),
     )
