@@ -1396,3 +1396,67 @@ button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
   .panel.collapsed { position: static; }
   .chat-strip .chat-peek { width: min(380px, 60%); max-height: 22dvh; }
 }
+
+/* ---- zh.17: layered controls, panel alignment, PWA entry points ---- */
+/* Members sit side by side with a gap; avatars never overlap. */
+.members { gap: 6px; }
+.member { margin-left: 0; }
+.member .mic-off { flex: none; }
+
+/* Empty state clears the seek bar and control bar. */
+.empty { padding: 24px 24px 132px; }
+.empty > div { display: grid; justify-items: center; }
+
+/* Panel head: one aligned row on desktop, tabs never float or wrap away. */
+.panel-head { flex-wrap: nowrap; }
+.panel-tabs { flex: 1; min-width: 0; align-items: center; }
+.panel-tab { line-height: 1.25; }
+#panelToggle { flex: none; white-space: nowrap; }
+
+/* More-controls panel below the stage: opening it never covers the picture. */
+.more-btn { position: relative; }
+.more-dot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px rgba(10,14,22,.85); }
+.controls-more { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-l); padding: 8px 10px; }
+.controls-more-inner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.controls-more-inner .ctl-social, .controls-more-inner .ctl-host {
+  margin-left: 0; padding-left: 0; border-left: 0; }
+.controls-more-inner .av-menu, .controls-more-inner .subs-quick {
+  position: static; width: min(280px, 100%); margin-top: 6px; }
+.controls-more-inner .toolbar-toggle { position: static; flex: none; }
+.ctl-placeholder { display: none !important; }
+
+/* PWA: first-entry banner and the share-pane card (join hint stays). */
+.pwa-banner { max-width: 1400px; margin: 10px auto 0; padding: 9px 12px; display: flex; align-items: center; gap: 10px;
+  border: 1px solid rgba(76,154,255,.4); border-radius: var(--radius); background: rgba(76,154,255,.1);
+  font-size: var(--fs-sub); }
+.pwa-banner[hidden] { display: none; }
+.pwa-banner .pwa-install-copy { flex: 1; }
+.pwa-share { margin: 0; }
+
+/* A missing room key is guidance inside the join card, not a red error. */
+.join-notice.info { background: rgba(76,154,255,.12); color: #BFE0FF; }
+
+@media (max-width: 1099px) {
+  .bar { overflow: visible; }
+  .bar .volume { width: 56px; }
+}
+@media (max-width: 640px) and (orientation: portrait) {
+  .members { gap: 4px; }
+  .member { margin-left: 0; padding: 2px; }
+  .pwa-banner { margin: 8px 8px 0; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .members { gap: 4px; }
+  .member { margin-left: 0; padding: 2px; }
+  /* Panel open: tabs get their own full row so all five stay visible. */
+  .panel-head { flex-wrap: wrap; padding: 6px 8px; gap: 4px 8px; }
+  .panel-tabs { order: 1; flex: 1 1 100%; overflow: visible; justify-content: space-between; }
+  .panel-tab { padding: 6px 7px; font-size: 13px; }
+  #panelToggle { order: 2; margin-left: auto; padding: 5px 10px; font-size: 13px; }
+  /* More panel open: the stage shrinks proportionally instead of being covered. */
+  .layout:has(.controls-more:not([hidden])) .stage {
+    width: min(100%, calc((100dvh - 168px) * 16 / 9)); }
+  .controls-more { padding: 6px 8px; }
+  .pwa-banner { margin: 6px 8px 0; padding: 7px 10px; }
+}
