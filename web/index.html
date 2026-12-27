@@ -24,6 +24,12 @@
     <select id="uiLang" class="lang-select" aria-label="Language"></select>
   </header>
 
+  <div class="pwa-banner" id="pwaBanner" hidden>
+    <span class="pwa-install-copy"></span>
+    <button type="button" class="ghost pwa-install-action" data-i18n="pwa_install_btn" hidden></button>
+    <button type="button" class="ghost" id="pwaBannerClose" data-i18n="pwa_dismiss"></button>
+  </div>
+
   <main class="layout">
     <div class="watch" id="watch">
     <div class="stage-wrap" id="stageWrap">
@@ -215,6 +221,10 @@
           </button>
           </span>
           <span class="spacer"></span>
+          <button id="moreBtn" class="icon more-btn" type="button" data-i18n-title="controls_more" aria-expanded="false" aria-controls="controlsMore" hidden>
+            <svg class="line" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+            <span class="more-dot" id="moreDot" hidden></span>
+          </button>
           <span class="ctl-group ctl-right">
           <span class="av-group subs-quick-group">
             <button id="subsQuickBtn" class="icon" type="button" data-i18n-title="subs_quick"><svg class="line" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h6M7 15.5h10M16 12h1.5"/></svg></button>
@@ -240,6 +250,9 @@
         </div>
       </div>
     </div>
+    </div>
+    <div class="controls-more" id="controlsMore" hidden>
+      <div class="controls-more-inner" id="controlsMoreInner"></div>
     </div>
     <div class="chat-strip" id="chatStrip">
       <ol class="chat-peek" id="chatPeek" aria-live="polite"></ol>
@@ -429,7 +442,12 @@
       </section>
       </div>
       <div class="panel-pane" data-pane="subs" hidden></div>
-      <div class="panel-pane" data-pane="share" hidden></div>
+      <div class="panel-pane" data-pane="share" hidden>
+        <div class="pwa-install pwa-share" id="pwaShare" hidden>
+          <span class="pwa-install-copy"></span>
+          <button type="button" class="ghost pwa-install-action" data-i18n="pwa_install_btn" hidden></button>
+        </div>
+      </div>
       <div class="panel-pane" data-pane="members" hidden>
         <h3 data-i18n="members_pending" id="pendingHead" hidden></h3>
         <div id="pendingList"></div>
@@ -485,8 +503,8 @@
         <p class="hint" data-i18n="gate_wait_hint"></p>
       </div>
       <div class="pwa-install" id="pwaInstall" hidden>
-        <span id="pwaInstallText"></span>
-        <button type="button" id="pwaInstallBtn" class="ghost" data-i18n="pwa_install_btn" hidden></button>
+        <span id="pwaInstallText" class="pwa-install-copy"></span>
+        <button type="button" id="pwaInstallBtn" class="ghost pwa-install-action" data-i18n="pwa_install_btn" hidden></button>
       </div>
       <button type="submit" class="primary big" data-i18n="join_button"></button>
       <p class="hint" data-i18n="join_hint"></p>

@@ -64,7 +64,7 @@
     stageWrap: $('#stageWrap'), miniBack: $('#miniBack'), miniClose: $('#miniClose'), pipBtn: $('#pipBtn'),
     awayMsg: $('#awayMsg'), pipReturn: $('#pipReturn'),
     chatBtn: $('#chatBtn'), chatBadge: $('#chatBadge'), chatBox: $('#chatBox'), chatClose: $('#chatClose'),
-    chatLog: $('#chatLog'), chatForm: $('#chatForm'), chatInput: $('#chatInput'), chatPeek: $('#chatPeek'), chatQuickForm: $('#chatQuickForm'), chatQuickInput: $('#chatQuickInput'), panel: $('#panel'), panelBody: $('#panelBody'), panelToggle: $('#panelToggle'), memberList: $('#memberList'), pendingList: $('#pendingList'), pendingHead: $('#pendingHead'), panelChatLog: $('#panelChatLog'), panelChatForm: $('#panelChatForm'), panelChatInput: $('#panelChatInput'), pwaInstall: $('#pwaInstall'), pwaInstallText: $('#pwaInstallText'), pwaInstallBtn: $('#pwaInstallBtn'), chatStrip: $('#chatStrip'), browseCard: $('#browseCard'), mediaCard: $('#mediaCard'), subsCard: $('#subsCard'), addonsToggle: $('#addonsToggle'), gateSummary: $('#gateSummary'),
+    chatLog: $('#chatLog'), chatForm: $('#chatForm'), chatInput: $('#chatInput'), chatPeek: $('#chatPeek'), chatQuickForm: $('#chatQuickForm'), chatQuickInput: $('#chatQuickInput'), panel: $('#panel'), panelBody: $('#panelBody'), panelToggle: $('#panelToggle'), memberList: $('#memberList'), pendingList: $('#pendingList'), pendingHead: $('#pendingHead'), panelChatLog: $('#panelChatLog'), panelChatForm: $('#panelChatForm'), panelChatInput: $('#panelChatInput'), pwaInstall: $('#pwaInstall'), pwaInstallText: $('#pwaInstallText'), pwaInstallBtn: $('#pwaInstallBtn'), pwaBanner: $('#pwaBanner'), pwaBannerClose: $('#pwaBannerClose'), pwaShare: $('#pwaShare'), moreBtn: $('#moreBtn'), moreDot: $('#moreDot'), controlsMore: $('#controlsMore'), controlsMoreInner: $('#controlsMoreInner'), chatStrip: $('#chatStrip'), browseCard: $('#browseCard'), mediaCard: $('#mediaCard'), subsCard: $('#subsCard'), addonsToggle: $('#addonsToggle'), gateSummary: $('#gateSummary'),
     watch: $('#watch'), chatDock: $('#chatDock'),
     chatName: $('#chatName'), chatTabs: $('#chatTabs'), chatTabChat: $('#chatTabChat'), chatTabAlign: $('#chatTabAlign'),
     alignPane: $('#alignPane'), alignTitle: $('#alignTitle'), alignSlot: $('#alignSlot'), alignSearch: $('#alignSearch'),
@@ -90,7 +90,7 @@
     name: '', uiLang: 'zh', primaryLang: '', secondaryLang: '',
     fontSize: 100, bottom: 8, assFx: true, searchLangs: '', volume: 1, muted: false, color: '', sfx: true,
     micDevice: '', duck: true, peerVolume: {}, micHintShown: false, camDevice: '', showSelf: true, showCams: true,
-    camCorner: 'tr', camsSmall: false, camBox: null, browseCatalog: '', chatDock: true, chatBubbles: true, panelTab: 'pick', panelOpen: true, eraseWhole: false, screenQuality: 'auto',
+    camCorner: 'tr', camsSmall: false, camBox: null, browseCatalog: '', chatDock: true, chatBubbles: true, panelTab: 'pick', panelOpen: true, pwaBannerDismissed: false, eraseWhole: false, screenQuality: 'auto',
     align: {}, // each subtitle's own timing, by its id: {offset (ms), scale, used}
   };
   const prefs = (() => {
@@ -3386,6 +3386,7 @@
   });
 
   async function pollStatus () {
+    if (!S.gateApproved) return;
     try {
       const status = await api('/api/status');
       S.isHost = !!status.isHost;
@@ -3980,6 +3981,7 @@
     .filter(Boolean).join(' · ');
 
   async function loadAddons () {
+    if (!S.gateApproved) return; // no key yet: the join screen explains, no red toast
     try {
       const data = await api('/api/addons');
       B.enabled = !!data.enabled;
@@ -3990,7 +3992,7 @@
       B.canEdit = !!data.canEdit;
       B.catalogs = B.addons.flatMap((a) => (a.catalogs || []).map((c) => ({ ...c, addonName: a.name })));
     } catch (err) {
-      toast(errorText(err), 'error');
+      if (String(err && err.message) !== 'unauthorized') toast(errorText(err), 'error');
       return;
     }
     renderCatalogs();
@@ -4829,12 +4831,16 @@
     pane('subs').appendChild(el.subsCard);
     document.querySelectorAll('.panel-tab').forEach((b) =>
       b.addEventListener('click', () => { showPanel(b.dataset.panel); setPanelOpen(true); }));
-    el.panelToggle.addEventListener('click', () => setPanelOpen(!prefs.panelOpen));
+    el.panelToggle.addEventListener('click', () => setPanelOpen(el.panelBody.hidden));
     showPanel(prefs.panelTab || 'pick');
-    setPanelOpen(prefs.panelOpen !== false && !window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches);
+    const landscape = window.matchMedia('(orientation: landscape) and (max-height: 500px)');
+    // Landscape phones start with the stage at full width; that temporary
+    // collapse must not overwrite the viewer's saved panel preference.
+    setPanelOpen(prefs.panelOpen !== false && !landscape.matches, false);
+    landscape.addEventListener('change', (e) => setPanelOpen(e.matches ? false : prefs.panelOpen !== false, false));
   }
-  function setPanelOpen (open) {
-    prefs.panelOpen = open; savePrefs();
+  function setPanelOpen (open, save = true) {
+    if (save) { prefs.panelOpen = open; savePrefs(); }
     el.panelBody.hidden = !open;
     el.panel.classList.toggle('collapsed', !open);
     el.panelToggle.textContent = t(open ? 'panel_collapse' : 'panel_expand');
@@ -5554,15 +5560,70 @@
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !tourEl.root.hidden) endTour(); });
 
 
+  // ---------------------------------------------------------------- layered controls
+  // Wide windows keep every control in the bar. Narrow windows (and landscape
+  // phones) keep play / seek / time / volume / fullscreen resident; mic, cam,
+  // share, chat, subtitles, pen, lock and mute-all move into a panel below the
+  // stage, so opening it never covers the picture.
+  const narrowControls = window.matchMedia('(max-width: 1099px), (orientation: landscape) and (max-height: 500px)');
+  const moreNodes = [
+    document.querySelector('.ctl-social'),
+    document.querySelector('.ctl-host'),
+    document.querySelector('.subs-quick-group'),
+    el.pipBtn,
+    el.toolbarToggle,
+  ].filter(Boolean);
+  for (const node of moreNodes) {
+    const mark = document.createElement('span');
+    mark.className = 'ctl-placeholder'; mark.hidden = true;
+    node.before(mark); node._ctlHome = mark;
+  }
+  function updateMoreDot () {
+    if (!el.moreDot) return;
+    const active = !!(
+      (el.micBtn && !el.micBtn.classList.contains('off')) ||
+      (el.camBtn && !el.camBtn.classList.contains('off')) ||
+      (el.screenBtn && (el.screenBtn.classList.contains('on') || el.screenBtn.classList.contains('pending'))) ||
+      (el.chatBtn && el.chatBtn.classList.contains('on')) ||
+      (el.chatBadge && !el.chatBadge.hidden) ||
+      S.penMode || (S.room && (S.room.locked || S.room.muteAll)) ||
+      (el.toolbarToggle && el.toolbarToggle.classList.contains('on'))
+    );
+    el.moreDot.hidden = !active;
+    el.moreBtn.classList.toggle('has-active', active);
+  }
+  function placeControls () {
+    const narrow = narrowControls.matches;
+    el.moreBtn.hidden = !narrow;
+    if (narrow) {
+      for (const node of moreNodes) el.controlsMoreInner.appendChild(node);
+    } else {
+      el.controlsMore.hidden = true;
+      el.moreBtn.setAttribute('aria-expanded', 'false');
+      for (const node of moreNodes) node._ctlHome.after(node);
+    }
+    updateMoreDot();
+  }
+  el.moreBtn.addEventListener('click', () => {
+    el.controlsMore.hidden = !el.controlsMore.hidden;
+    el.moreBtn.setAttribute('aria-expanded', String(!el.controlsMore.hidden));
+    updateMoreDot();
+  });
+  narrowControls.addEventListener('change', placeControls);
+  new MutationObserver(updateMoreDot).observe(el.controlsMoreInner,
+    { attributes: true, subtree: true, attributeFilter: ['class', 'hidden'] });
+  placeControls();
+
   // ---------------------------------------------------------------- the gate
   // Before the websocket: the link alone no longer opens the room. The page asks the
   // gate where it stands; a guest waits on the join screen until the host lets them in.
   let gateTimer = null;
   let gateWaitedBase = 0;
   let gateWaitedAt = 0;
-  function gateNotice (text) {
+  function gateNotice (text, kind = '') {
     el.gateNotice.hidden = !text;
     el.gateNotice.textContent = text || '';
+    el.gateNotice.classList.toggle('info', kind === 'info');
     if (text) el.gateWaitPage.hidden = true;
   }
   async function gateAsk (name) {
@@ -5576,7 +5637,7 @@
     clearInterval(gateTimer); gateTimer = null;
     gateNotice(''); el.gateWaitPage.hidden = true;
     if (!S.ws || S.ws.readyState > WebSocket.OPEN) connect();
-    pollStatus();
+    pollStatus(); loadAddons();
   }
   function gateWait (state) {
     gateWaitedBase = state.waitedS || 0;
@@ -5612,19 +5673,25 @@
   let installPrompt = null;
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const showInstallHint = () => {
-    if (standalone || !el.pwaInstall) return;
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    if (!ios && !installPrompt) return;
-    el.pwaInstallText.textContent = t(ios ? 'pwa_install_ios' : 'pwa_install_android');
-    el.pwaInstallBtn.hidden = ios;
-    el.pwaInstall.hidden = false;
+    const available = !standalone && (ios || !!installPrompt);
+    document.querySelectorAll('.pwa-install-copy').forEach((n) => {
+      n.textContent = t(ios ? 'pwa_install_ios' : 'pwa_install_android');
+    });
+    document.querySelectorAll('.pwa-install-action').forEach((n) => { n.hidden = ios || !installPrompt; });
+    if (el.pwaInstall) el.pwaInstall.hidden = !available;
+    if (el.pwaShare) el.pwaShare.hidden = !available;
+    if (el.pwaBanner) el.pwaBanner.hidden = !available || !!prefs.pwaBannerDismissed || !S.joined;
   };
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; showInstallHint(); });
-  if (el.pwaInstallBtn) el.pwaInstallBtn.addEventListener('click', async () => {
+  document.querySelectorAll('.pwa-install-action').forEach((btn) => btn.addEventListener('click', async () => {
     if (!installPrompt) return;
     installPrompt.prompt();
     await installPrompt.userChoice.catch(() => {});
-    installPrompt = null; el.pwaInstall.hidden = true;
+    installPrompt = null; showInstallHint();
+  }));
+  if (el.pwaBannerClose) el.pwaBannerClose.addEventListener('click', () => {
+    prefs.pwaBannerDismissed = true; savePrefs(); showInstallHint();
   });
   showInstallHint();
 
@@ -5639,7 +5706,7 @@
     }
     if (state.state === 'waiting') gateWait(state);
     else if (state.state === 'denied') gateNotice(t('gate_denied'));
-    else if (state.state === 'invalid') gateNotice(t('gate_invalid_link'));
+    else if (state.state === 'invalid') gateNotice(t('gate_invalid_link'), 'info');
     // needs_name: the join form asks first; nothing connects until the gate says yes.
   }
   function renderGateAsks () {
@@ -5708,7 +5775,7 @@
     const state = await gateAsk(prefs.name);
     if (state.state === 'waiting') { gateWait(state); return; }
     if (state.state === 'denied') { gateNotice(t('gate_denied')); return; }
-    if (state.state === 'invalid') { gateNotice(t('gate_invalid_link')); return; }
+    if (state.state === 'invalid') { gateNotice(t('gate_invalid_link'), 'info'); return; }
     gateEnter();
     enterRoom();
   });
@@ -5716,6 +5783,7 @@
     if (S.joined) return;
     S.joined = true;
     el.joinOverlay.hidden = true;
+    if (typeof showInstallHint === 'function') showInstallHint();
     phoneSync();
     if (W.tourPending) setTimeout(startTour, 600); // the wizard ended before joining
     if (S.kicked) { // removed by the host earlier: this is a new connection
@@ -5801,6 +5869,7 @@
     el.muteAllBtn.title = t(S.room && S.room.muteAll ? 'mute_all_lift' : 'mute_all');
     el.seekBar.max = String(Math.max(S.media ? S.media.duration : 0, 1));
     if (!roomRunning()) el.stage.classList.remove('idle');
+    if (typeof updateMoreDot === 'function') updateMoreDot();
   }
 
   const MIC_OFF_ICON = '<svg class="mic-off line" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M4 4l16 16"/></svg>';
@@ -6467,7 +6536,6 @@
   // ---------------------------------------------------------------- start
   applyI18n(); paintRanges();
   gateBoot();
-  loadAddons();
   setInterval(pollStatus, 3000);
   setInterval(syncTick, 250);
   setInterval(voiceTick, 100);

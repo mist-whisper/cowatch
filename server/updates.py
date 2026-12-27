@@ -27,6 +27,7 @@ import json
 import logging
 import os
 import re
+import time
 import subprocess
 import sys
 from pathlib import Path
@@ -164,17 +165,106 @@ def can_install() -> bool:
 # It must outlive this process (the installer kills CoWatch.exe with its tree), so it is
 # spawned detached and outside the job object; see launch_installer.
 HELPER_PS1 = r"""
-param([string]$Installer, [string]$AppExe, [string]$StateFile)
+param([string]$Installer, [string]$AppExe, [string]$StateFile, [string]$LogFile, [string]$ExpectedVersion)
 $ErrorActionPreference = 'SilentlyContinue'
-Start-Sleep -Seconds 1
-$p = Start-Process -FilePath $Installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
-if ($null -eq $p -or $p.ExitCode -ne 0) {
-  @{ state = 'failed'; error = 'update_install_failed' } | ConvertTo-Json | Set-Content -LiteralPath $StateFile -Encoding utf8
-  if (Test-Path -LiteralPath $AppExe) { Start-Process -FilePath $AppExe }
-} else {
-  @{ state = 'done' } | ConvertTo-Json | Set-Content -LiteralPath $StateFile -Encoding utf8
+function Write-Log([string]$Message) {
+  $line = ('{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message)
+  Add-Content -LiteralPath $LogFile -Value $line -Encoding utf8
 }
+function Write-State([string]$State, [string]$ErrorCode) {
+  $note = @{ state = $State }
+  if ($ErrorCode) { $note.error = $ErrorCode }
+  $note | ConvertTo-Json | Set-Content -LiteralPath $StateFile -Encoding utf8
+}
+function Start-OldApp {
+  if (Test-Path -LiteralPath $AppExe) {
+    Write-Log "relaunching $AppExe"
+    Start-Process -FilePath $AppExe
+  }
+}
+Write-Log "helper start installer=$Installer app=$AppExe expected=$ExpectedVersion"
+Start-Sleep -Seconds 1
+# Close the running app ourselves and prove the exe is writable before the
+# installer runs: a locked exe must fail here, never half-install.
+$appName = [IO.Path]::GetFileNameWithoutExtension($AppExe)
+Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object {
+  try { $_.Path -eq $AppExe } catch { $false }
+} | ForEach-Object {
+  Write-Log "stopping pid=$($_.Id)"
+  Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+}
+$deadline = (Get-Date).AddSeconds(10)
+while ((Get-Date) -lt $deadline) {
+  $left = @(Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object {
+    try { $_.Path -eq $AppExe } catch { $false } })
+  if ($left.Count -eq 0) { break }
+  Start-Sleep -Milliseconds 250
+}
+$probe = "$AppExe.ota-check"
+$writable = $false
+if (Test-Path -LiteralPath $AppExe) {
+  try {
+    Move-Item -LiteralPath $AppExe -Destination $probe -Force -ErrorAction Stop
+    Move-Item -LiteralPath $probe -Destination $AppExe -Force -ErrorAction Stop
+    $writable = $true
+  } catch {
+    Write-Log "exe not writable: $($_.Exception.Message)"
+    if ((Test-Path -LiteralPath $probe) -and -not (Test-Path -LiteralPath $AppExe)) {
+      Move-Item -LiteralPath $probe -Destination $AppExe -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+if (-not $writable) {
+  Write-Log 'aborting before install: exe locked'
+  Write-State 'failed' 'update_install_failed'
+  Start-OldApp
+  exit 1
+}
+Write-Log 'exe writable; running silent installer'
+$p = Start-Process -FilePath $Installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+$code = if ($null -eq $p) { 'none' } else { $p.ExitCode }
+Write-Log "installer exit=$code"
+$installed = ''
+if (Test-Path -LiteralPath $AppExe) {
+  try { $installed = (Get-Item -LiteralPath $AppExe).VersionInfo.ProductVersion } catch { }
+}
+Write-Log "installed product version=$installed"
+$versionOk = (-not $ExpectedVersion) -or ($installed -like "$ExpectedVersion*") -or
+  ($installed -replace '-zh\.(\d+)$', '.$1' -eq ($ExpectedVersion -replace '-zh\.(\d+)$', '.$1'))
+if ($null -eq $p -or $p.ExitCode -ne 0 -or -not $versionOk) {
+  Write-Log 'install failed; manual download from the release page'
+  Write-State 'failed' 'update_install_failed'
+  Start-OldApp
+  exit 1
+}
+Write-State 'done' ''
+$running = @(Get-Process -Name $appName -ErrorAction SilentlyContinue | Where-Object {
+  try { $_.Path -eq $AppExe } catch { $false } })
+if ($running.Count -eq 0) { Start-OldApp } else { Write-Log 'new app already running' }
+Write-Log 'helper done'
 """
+
+
+def append_update_log(directory: Path, message: str) -> None:
+    """One timestamped line in updates/update.log; never raises."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(directory / "update.log", "a", encoding="utf-8") as fh:
+            fh.write(f"{stamp} {message}\n")
+    except OSError:
+        pass
+
+
+def write_update_note(state_file: Path, state: str, error: Optional[str] = None) -> None:
+    try:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        note = {"state": state}
+        if error:
+            note["error"] = error
+        state_file.write_text(json.dumps(note), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def launch_installer(installer: Path, state_file: Path, app_exe: Optional[Path] = None) -> None:
@@ -183,8 +273,15 @@ def launch_installer(installer: Path, state_file: Path, app_exe: Optional[Path] 
     if not can_install():
         raise UpdateError("update_manual")
     app_exe = app_exe or Path(sys.executable)
+    state_file.parent.mkdir(parents=True, exist_ok=True)
     helper = state_file.parent / "install-update.ps1"
     helper.write_text(HELPER_PS1, encoding="utf-8")
+    log_file = state_file.parent / "update.log"
+    expected = ""
+    m = re.search(r"CoWatch-Setup-(.+)\.exe$", installer.name)
+    if m:
+        expected = m[1]
+    append_update_log(state_file.parent, f"launch helper installer={installer.name} expected={expected}")
     flags = 0
     if sys.platform == "win32":
         flags = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -192,10 +289,13 @@ def launch_installer(installer: Path, state_file: Path, app_exe: Optional[Path] 
     try:
         subprocess.Popen(
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper),
-             "-Installer", str(installer), "-AppExe", str(app_exe), "-StateFile", str(state_file)],
+             "-Installer", str(installer), "-AppExe", str(app_exe), "-StateFile", str(state_file),
+             "-LogFile", str(log_file), "-ExpectedVersion", expected],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=flags, close_fds=True)
     except OSError as exc:
+        append_update_log(state_file.parent, f"helper launch failed: {exc}")
+        write_update_note(state_file, "failed", "update_install_failed")
         raise UpdateError("update_install_failed") from exc
 
 
@@ -255,9 +355,13 @@ class UpdateInstaller:
         except UpdateError as exc:
             self.state, self.error = "failed", str(exc)
             log.info("Update install failed: %s", exc)
+            append_update_log(self.dir, f"failed: {exc}; manual download from the release page")
+            write_update_note(self.state_file, "failed", str(exc))
         except Exception as exc:  # the page still gets the manual way
             self.state, self.error = "failed", "update_download_failed"
             log.info("Update install failed: %s", exc)
+            append_update_log(self.dir, f"failed: {exc!r}; manual download from the release page")
+            write_update_note(self.state_file, "failed", "update_download_failed")
 
     async def _download(self, asset: dict) -> Path:
         self.dir.mkdir(parents=True, exist_ok=True)

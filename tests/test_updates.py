@@ -209,3 +209,32 @@ def test_ota_endpoints_are_host_only(monkeypatch):
         state = host.get("/api/update/state").json()
         assert "install" in state and state["install"]["state"] in (
             "idle", "downloading", "verifying", "installing", "failed", "done")
+
+
+def test_ota_helper_logs_verifies_and_never_half_installs():
+    helper = updates.HELPER_PS1
+    assert "update.log" not in helper  # the log path is passed in, not hard-coded
+    assert "$LogFile" in helper and "Write-Log" in helper
+    assert "Stop-Process" in helper  # closes the running app itself
+    assert "ota-check" in helper  # proves the exe is writable before installing
+    assert "aborting before install" in helper
+    assert "ExpectedVersion" in helper and "ProductVersion" in helper
+    assert "manual download from the release page" in helper
+
+
+def test_ota_failure_leaves_a_log_and_a_note(tmp_path, monkeypatch):
+    installer, _fake = _installer(tmp_path, monkeypatch)
+    def boom(path, state):
+        raise updates.UpdateError("update_install_failed")
+    monkeypatch.setattr(updates, "launch_installer", boom)
+    async def run():
+        installer.start(); await installer.task
+    asyncio.run(run())
+    assert installer.state == "failed" and installer.error == "update_install_failed"
+    log_text = (tmp_path / "updates" / "update.log").read_text(encoding="utf-8")
+    assert "update_install_failed" in log_text and "manual download" in log_text
+    note = (tmp_path / "updates" / "update-state.json").read_text(encoding="utf-8")
+    assert '"failed"' in note
+    # a fresh installer object reads the failure back for the settings page
+    again = updates.UpdateInstaller(tmp_path, installer.check)
+    assert again.state == "failed" and again.error == "update_install_failed"

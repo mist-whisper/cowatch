@@ -121,7 +121,7 @@ Linkteki anahtar odanın şifresidir; ilk açılışta tarayıcıya çerez olara
 
 Arayüz Basitleştirilmiş Çince, Türkçe, İngilizce ve Rusça kullanılabiliyor; varsayılan Basitleştirilmiş Çince, elle değiştirilen dil hatırlanır.
 
-17. **Telefonda uygulama gibi açılır (PWA).** Katılma sayfası ana ekrana eklemeyi önerir: iPhone'da Paylaş → "Ana Ekrana Ekle", Android'de Ekle düğmesi. Sonra adres çubuğu olmadan kendi penceresinde açılır; arayüzün çevrimdışı kabuğu vardır (çevrimdışıyken bir uyarı, bağlantı dönünce kaldığı yerden sürer), film akışı ve oda verileri asla önbelleğe alınmaz. Onay istekleri ve katılımlar, bildirim izni varsa bildirilir. Eski yardımcı rolü artık **yönetici**; yetkileri aynı.
+17. **Telefonda uygulama gibi açılır (PWA).** Katılma sayfası, Paylaş sekmesi ve ilk girişteki bant ana ekrana eklemeyi önerir: iPhone'da Paylaş → "Ana Ekrana Ekle", Android'de Ekle düğmesi. Dar ekranda kontrol çubuğunda yalnızca oynat, ilerleme, süre, ses ve tam ekran kalır; gerisi sahnenin altındaki, görüntüyü kapatmayan Diğer panelindedir ve yatayda panel kapalı, sahne tam genişlikte başlar. Anahtarsız link kırmızı hata yerine katılma sayfasında kendini açıklar. Sessiz OTA, kurmadan önce uygulamayı kapatıp exe'nin yazılabilir olduğunu doğrular; başarısızlık günlük bırakır ve elle indirme için sürüm sayfasını gösterir, yarım kurulum olmaz. Sonra adres çubuğu olmadan kendi penceresinde açılır; arayüzün çevrimdışı kabuğu vardır (çevrimdışıyken bir uyarı, bağlantı dönünce kaldığı yerden sürer), film akışı ve oda verileri asla önbelleğe alınmaz. Onay istekleri ve katılımlar, bildirim izni varsa bildirilir. Eski yardımcı rolü artık **yönetici**; yetkileri aynı.
 
 ## Hızlı deneme
 
