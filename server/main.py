@@ -34,6 +34,7 @@ from starlette.websockets import WebSocketState
 from .addons import AddonError, AddonStore, episode_label, magnet, subtitle_key, subtitle_lang
 from .config import AI_PRESETS, CHOICES, get_settings, load_saved, locked_settings, new_access_key, save_saved
 from . import align, cleanup, episodes, filepicker, library, netpanel, onboarding, stremio, tailscale, translate, updates
+from .awake import KeepAwake
 from .version import VERSION
 from .positions import PositionStore
 from .thumbs import ThumbMaker, ThumbStore
@@ -46,7 +47,7 @@ from .presence import (ANIMALS, PALETTE, POKE_INTERVAL_S, chat_text, erase_messa
                        no_hevc, pick_color, playback_report, point, stroke_message)
 from .presence import REPAIR_INTERVAL_S, LumaTrack, black_viewers, describe_luma, luma_sample, number
 from .gate import EMPTY_DISSOLVE_S, IP_SESSION_LIMIT, TTL_SECONDS, Gate
-from .room import Client, Room, now_ms
+from .room import EMPTY_PAUSE_S, Client, Room, now_ms
 from .signaling import ice_servers, rtc_data
 from .subtitles import (
     MAX_SUBTITLE_BYTES,
@@ -100,13 +101,26 @@ async def url_hash(url: str) -> tuple[int, Optional[str]]:
             size = int(head.headers.get("content-length") or 0)
             if size < CHUNK or head.headers.get("accept-ranges", "").lower() != "bytes":
                 return size, None
-            first = await http.get(url, headers={"Range": f"bytes=0-{CHUNK - 1}"})
-            last = await http.get(url, headers={"Range": f"bytes={size - CHUNK}-{size - 1}"})
+            ends = [await _url_part(http, url, start) for start in (0, size - CHUNK)]
     except (httpx.HTTPError, ValueError):
         return 0, None
-    if first.status_code != 206 or last.status_code != 206:
+    if None in ends:
         return size, None
-    return size, hash_from_chunks(size, first.content[:CHUNK], last.content[:CHUNK])
+    return size, hash_from_chunks(size, *ends)
+
+
+async def _url_part(http: httpx.AsyncClient, url: str, start: int) -> Optional[bytes]:
+    """64 KB from `start`; None from a server that says it serves ranges and then sends the whole
+    file: not one byte more of that is read (it would all go to memory)."""
+    async with http.stream("GET", url, headers={"Range": f"bytes={start}-{start + CHUNK - 1}"}) as res:
+        if res.status_code != 206:
+            return None
+        got = b""
+        async for part in res.aiter_bytes():
+            got += part
+            if len(got) >= CHUNK:
+                break
+    return got[:CHUNK] if len(got) >= CHUNK else None
 
 
 def local_path(text: Optional[str]) -> Path:
@@ -135,6 +149,7 @@ class Controller:
         self.tasks: list[asyncio.Task] = []
         self._relays: set[asyncio.Task] = set()
         self.screen_paused = False  # the film was paused for a screen share: it goes on afterwards
+        self.awake = KeepAwake()  # the host's computer does not sleep while the room watches (awake.py)
         self.translating: Optional[str] = None  # the language of the translation running now
         self.aligning: Optional[str] = None  # the subtitle being aligned now (server/align.py)
         self.open_task: Optional[asyncio.Task] = None  # the film being opened, to cancel
@@ -145,6 +160,7 @@ class Controller:
         self.net_noticed: dict[str, float] = {}  # viewer -> when the host last heard they keep stalling
         self.hevc_logged: dict[str, tuple[bool, bool, bool]] = {}  # viewer -> last logged HEVC capabilities
         self.last_jump = -math.inf  # monotonic: the last seek, after which everyone loads for a moment
+        self.jumped_to = 0.0  # its film time: a stall is never taken back before it
         self.next_item: Optional[dict] = None  # the next episode of the film playing (find_next)
         self.positions = PositionStore(cfg.data_dir / "positions.json")  # where each film was left
         self.thumbs = ThumbMaker(cfg, ThumbStore(cfg.thumbs_dir))  # pictures over the seek bar (thumbs.py)
@@ -298,6 +314,27 @@ class Controller:
         if not self.room.clients:
             self.gate.empty_since = time.monotonic()  # the dissolve clock starts (gate.py)
         await self.broadcast_gate()  # a seat may have freed for someone waiting
+
+    async def stop_empty_room(self) -> None:
+        """Everyone has gone (laptops closed, the browser quit) while the film played. It used to
+        run on to its end by itself, and the end forgets where the film was left; now it stops
+        where the last viewer left it."""
+        away = self.room.empty_for()
+        if away is None or away < EMPTY_PAUSE_S:
+            return
+        _, left_at = self.room.empty
+        self.room.empty = None
+        self.room.pause()
+        self.room.seek(left_at)
+        self.note_position(flush=True)
+        log.info("nobody in the room: stopped at %.1f", left_at)
+        await self.broadcast_state()
+
+    async def back_to_empty_room(self) -> None:
+        """Someone is back before that: nobody saw what played meanwhile, so it plays again."""
+        if self.room.empty_for() is not None:
+            await self.seek(self.room.empty[1])
+        self.room.empty = None
 
     def drop_dead(self, client: Client) -> None:
         """A send to this viewer failed or took longer than `room.SEND_TIMEOUT_S`: it would
@@ -585,6 +622,7 @@ class Controller:
                 for target in self.room.approvers(exclude=client):
                     if target.host:
                         self._relay_to(target, {"type": "joined_notice", "name": client.name})
+            await self.back_to_empty_room()
             await self.check_remote()
             await self.check_codecs(who=client)
         elif kind == "netstat":
@@ -596,14 +634,17 @@ class Controller:
             since = client.buffering_since
             if self.room.set_buffering(client, value):
                 self.log_buffering(client, msg, since)
-                if value:
-                    # Pause everyone where the slow viewer stopped, so they miss nothing
-                    # (at most 10 s back, in case the reported position is off).
+                if value and self.room.playing:
+                    # Pause everyone where the slow viewer stopped, so they miss nothing (at most
+                    # 10 s back, in case the reported position is off, and never to before the
+                    # last seek: a report sent just before it arrives just after). A paused room
+                    # stays where it was paused.
                     try:
                         stalled_at = float(msg.get("position"))
                     except (TypeError, ValueError):
                         stalled_at = math.nan
-                    if math.isfinite(stalled_at) and self.room.position - 10 <= stalled_at < self.room.position:
+                    earliest = max(self.room.position - 10, self.jumped_to - 0.5)
+                    if math.isfinite(stalled_at) and earliest <= stalled_at < self.room.position:
                         self.room.seek(stalled_at)
                 await self.broadcast_state()
                 await self.room.broadcast(self.room.members_msg())
@@ -647,6 +688,7 @@ class Controller:
             return
         target = max(0.0, min(target, max(0.0, session.duration - 0.5)))
         self.last_jump = time.monotonic()
+        self.jumped_to = target
         self.room.seek(target)
         if self.restart_task and not self.restart_task.done():
             self.restart_target = target  # picked up when the current restart finishes
@@ -679,6 +721,17 @@ class Controller:
         await self.seek(self.room.current_position())
 
     async def _restart_loop(self, session: MediaSession) -> None:
+        """Until no seek is left. Telling everyone at the end takes a while when a viewer's link is
+        slow, and a seek of that moment still finds this task running and only leaves its target:
+        so it is looked for once more, with nothing awaited between that and the end."""
+        while True:
+            await self._restart_until_done(session)
+            if self.restart_target is None or session is not self.session:
+                return
+            self.room.set_loading(True)
+            await self.broadcast_state()
+
+    async def _restart_until_done(self, session: MediaSession) -> None:
         try:
             while self.restart_target is not None and session is self.session:
                 target = self.restart_target
@@ -886,6 +939,7 @@ class Controller:
                 await self._drop_torrent(old.source.info_hash, keep=source.info_hash)
             self.download_throttled = False
             self.room.reset()
+            self.jumped_to = resume or 0.0
             if resume:
                 self.room.seek(resume)  # paused there; everyone is told and may start from 0
             self.next_item = upcoming
@@ -987,6 +1041,8 @@ class Controller:
             files = [f for f in info.get("files", []) if f.get("index") == session.source.file_index]
             if not files or files[0].get("progress", 0) < 1:
                 return  # not all of it is here yet: the next look
+            if key in self.embedded_tried:
+                return  # a slow answer: the look after this one was faster
         self.embedded_tried.add(key)
         have = {t.get("stream") for t in self.store.list(key) if t.get("source") == "embedded"}
         wanted = [s for s in session.info.subtitles if s["index"] not in have]
@@ -1009,10 +1065,11 @@ class Controller:
                 continue
             tags = stream.get("tags") or {}
             label = re.sub(r"[\x00-\x1f\x7f]", "", str(tags.get("title") or "")).strip()[:60] or f"#{number}"
-            if (stream.get("disposition") or {}).get("forced"):
+            extra = {"stream": stream["index"], "hashMatch": True}
+            if (stream.get("disposition") or {}).get("forced"):  # only the signs and the foreign lines
+                extra["forced"] = True
                 label += " (forced)"
-            self.store.add(key, subtitle_lang(tags.get("language")), label, "embedded", cues,
-                           {"stream": stream["index"], "hashMatch": True},
+            self.store.add(key, subtitle_lang(tags.get("language")), label, "embedded", cues, extra,
                            raw=text if stream.get("codec_name") in ("ass", "ssa") else None,
                            fonts=fonts)
             added += 1
@@ -1309,27 +1366,33 @@ class Controller:
             await self.status("stream_error", "error", detail=stream.log_tail(4))
 
     async def watchdog_loop(self) -> None:
-        """A screen share request nobody answers runs out; when the optional 60 s rule is on
-        (`buffer_wait == "skip"`), a client stuck buffering for too long no longer holds the room."""
+        """A screen share request nobody answers runs out; a room everyone has left stops playing;
+        when the optional 60 s rule is on (`buffer_wait == "skip"`), a client stuck buffering for
+        too long no longer holds the room."""
         while True:
             await asyncio.sleep(1)
             try:
                 await self.gate_tick()
-            except Exception:
-                log.exception("gate tick")
-            expired = self.room.expired_share_asks()
-            if expired:
-                for client_id in expired:
-                    self.room.share_asks.pop(client_id, None)
-                await self.room.broadcast(self.room.screen_msg())
-            if cfg.buffer_wait == "skip":
-                for client in self.room.expired_buffering():
-                    log.info("ignoring buffering client %s", client.name)
-                    since = client.buffering_since
-                    if self.room.release_buffering(client):
-                        self.log_buffering(client, {}, since, released=True)
-                        await self.broadcast_state()
-                        await self.room.broadcast(self.room.members_msg())
+                await self._watch_room()
+            except Exception:  # one bad moment must not end the watch for the rest of the evening
+                log.exception("watchdog loop")
+
+    async def _watch_room(self) -> None:
+        expired = self.room.expired_share_asks()
+        if expired:
+            for client_id in expired:
+                self.room.share_asks.pop(client_id, None)
+            await self.room.broadcast(self.room.screen_msg())
+        await self.stop_empty_room()
+        self.awake.watch(self.room.playing, any(c.joined for c in self.room.clients.values()))
+        if cfg.buffer_wait == "skip":
+            for client in self.room.expired_buffering():
+                log.info("ignoring buffering client %s", client.name)
+                since = client.buffering_since
+                if self.room.release_buffering(client):
+                    self.log_buffering(client, {}, since, released=True)
+                    await self.broadcast_state()
+                    await self.room.broadcast(self.room.members_msg())
 
     async def throttle_loop(self) -> None:
         """Slow the torrent down once ffmpeg is far ahead of playback, so the
@@ -1501,7 +1564,23 @@ def with_viewer(request: Request, response: Response) -> Response:
     return response
 
 
+class HideKey(logging.Filter):
+    """uvicorn writes every request line to the log, and an invite link carries the room's key:
+    `GET /?k=…`. The log is what people send when something goes wrong."""
+
+    KEY = re.compile(r"([?&]k=)[^&\s\"]+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(self.KEY.sub(r"\1***", a) if isinstance(a, str) else a for a in record.args)
+        return True
+
+
 def _setup_logging() -> None:
+    for name in ("uvicorn.access", "uvicorn.error"):
+        uvicorn_log = logging.getLogger(name)
+        if not any(isinstance(f, HideKey) for f in uvicorn_log.filters):
+            uvicorn_log.addFilter(HideKey())
     logger = logging.getLogger("cowatch")
     if not logger.handlers:
         handler = logging.StreamHandler()
@@ -1530,6 +1609,7 @@ async def lifespan(_app: FastAPI):
     if cfg.update_check:
         ctl.tasks.append(asyncio.create_task(update_check.loop(cfg.update_delay_s)))
     yield
+    ctl.awake.hold(False)
     ctl.note_position(flush=True)
     ctl.thumbs.stop()
     ctl._cancel_restart()
@@ -1547,6 +1627,16 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Co-Watch", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+# The room is never shown inside another site's page (clicks could be stolen there), files are only
+# what their type says, and no other site learns the address of the room.
+SAFE_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Frame-Options": "DENY",
+}
+
+
 @app.middleware("http")
 async def require_key(request: Request, call_next):
     path = request.url.path
@@ -1555,8 +1645,12 @@ async def require_key(request: Request, call_next):
     if path.startswith("/api/gate/"):
         return await call_next(request)  # the gate's own door: it checks the key itself
     if (path.startswith("/api/") or path.startswith("/hls/")) and not authorized(request):
-        return JSONResponse({"detail": "unauthorized"}, status_code=401)
-    return await call_next(request)
+        response = JSONResponse({"detail": "unauthorized"}, status_code=401)
+    else:
+        response = await call_next(request)
+    for name, value in SAFE_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
 
 
 UNAUTHORIZED_PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -1789,6 +1883,8 @@ async def api_media_next(body: NextBody, request: Request):
         raise HTTPException(403, detail="library_not_allowed")
     if ctl.opening:
         await ctl.cancel_open()
+        if ctl.next_item is not item:  # that film did open, or the room was closed meanwhile
+            raise HTTPException(409, detail="next_moved")
     ctl.open_next()
     return {"ok": True}
 
@@ -2610,7 +2706,9 @@ async def api_subtitle_search(body: SearchBody):
 
 
 @app.delete("/api/subtitles/{track_id}")
-async def api_subtitle_delete(track_id: str):
+async def api_subtitle_delete(track_id: str, request: Request):
+    """Deletes it for everyone, for good: whoever may close the film may do this."""
+    require_media_control(request)
     session = ctl._require_session()
     if not ctl.store.delete(session.source.media_key, track_id):
         raise HTTPException(404, detail="unknown_track")

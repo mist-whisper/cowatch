@@ -252,6 +252,7 @@ def test_the_subtitles_inside_a_file_become_tracks_once(subbed_sample):
         tracks = ctl.store.list("embedded-test")
         assert [(t["lang"], t["label"], t["source"], t["hashMatch"]) for t in tracks] == [
             ("tr", "Türkçe [Fansub]", "embedded", True), ("en", "#2 (forced)", "embedded", True)]
+        assert [t.get("forced", False) for t in tracks] == [False, True]  # the page picks it last
         tr = ctl.store.cues("embedded-test", tracks[0]["id"])
         assert tr[0] == (1.0, 2.5, "Güzel, şimdi çıkıyoruz.") and tr[1][2] == "İkinci satır\nalt satır"
         en = ctl.store.cues("embedded-test", tracks[1]["id"])
@@ -466,6 +467,9 @@ def test_hevc_copy_decision_and_fallback_gates():
     session.stream = _Stream(session)
     assert session.mode == "transcode" and session.hevc_blocker == "Erkin"
     assert session.set_viewers_hevc([ten_ok]) and session.mode == "copy" and session.hevc_blocker is None
+    # The page hears what plays now, not what the next stream will be: a picture that stops in a
+    # converted stream must not count against this browser's HEVC.
+    assert session.public()["mode"] == "transcode" and session.public()["modeReason"] is None
     assert session.plan_for(2) == ("copy", None) and session.plan_for(5) == ("transcode", 1500)
 
 
