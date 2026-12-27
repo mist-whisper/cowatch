@@ -121,6 +121,8 @@ Linkteki anahtar odanın şifresidir; ilk açılışta tarayıcıya çerez olara
 
 Arayüz Basitleştirilmiş Çince, Türkçe, İngilizce ve Rusça kullanılabiliyor; varsayılan Basitleştirilmiş Çince, elle değiştirilen dil hatırlanır.
 
+17. **Telefonda uygulama gibi açılır (PWA).** Katılma sayfası ana ekrana eklemeyi önerir: iPhone'da Paylaş → "Ana Ekrana Ekle", Android'de Ekle düğmesi. Sonra adres çubuğu olmadan kendi penceresinde açılır; arayüzün çevrimdışı kabuğu vardır (çevrimdışıyken bir uyarı, bağlantı dönünce kaldığı yerden sürer), film akışı ve oda verileri asla önbelleğe alınmaz. Onay istekleri ve katılımlar, bildirim izni varsa bildirilir. Eski yardımcı rolü artık **yönetici**; yetkileri aynı.
+
 ## Hızlı deneme
 
 Tek bilgisayarda, iki tarayıcı penceresiyle:
