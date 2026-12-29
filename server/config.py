@@ -51,6 +51,14 @@ def _int(values: Mapping[str, str], name: str, default: int) -> int:
         return default
 
 
+def _float(values: Mapping[str, str], name: str, default: float) -> float:
+    value = values.get(name, "").strip()
+    try:
+        return float(value) if value else default
+    except ValueError:
+        return default
+
+
 def _str(values: Mapping[str, str], name: str, default: str = "") -> str:
     value = values.get(name)
     return value.strip() if value is not None else default
@@ -98,6 +106,7 @@ for _id in ("deepseek", "claude", "gemini", "kimi", "openai", "openrouter"):
 
 CHOICES = {
     "connection": ("funnel", "serve", "http"),
+    "mediaDelivery": ("local", "r2"),
     "quality": ("auto", "original", "manual"),
     "bufferWait": ("wait", "skip"),
     "mediaControl": ("everyone", "trusted"),
@@ -110,6 +119,15 @@ DEFAULTS = {
     # funnel: link open to the internet · serve: friends with Tailscale · http: plain links.
     # The installed app starts with Funnel, so a friend needs nothing but the link.
     "connection": "funnel" if FROZEN else "serve",
+    # local: segments come from this computer · r2: the host's own Cloudflare R2 bucket
+    # carries the segments, while the room itself still comes through the connection above.
+    "mediaDelivery": "local",
+    "r2AccountId": "",
+    "r2Bucket": "",
+    "r2AccessKeyId": "",
+    "r2SecretAccessKey": "",
+    "r2Prefix": "cowatch",
+    "r2MaxMbps": 16,  # R2 + automatic quality: copy up to this, convert heavier files to 80%
     "quality": "auto",  # auto: Funnel converts heavier files, Serve sends the original · original · manual
     "qualityMbps": 8,  # manual: files above this are converted to 80% of it
     "bufferWait": "wait",  # wait: everyone waits · skip: the 60 s rule (stop waiting after 20 s, ignore stalls for 60 s)
@@ -132,6 +150,13 @@ DEFAULTS = {
 }
 ENV_NAMES = {
     "connection": ("TAILSCALE_SERVE", "TAILSCALE_FUNNEL"),
+    "mediaDelivery": ("MEDIA_DELIVERY",),
+    "r2AccountId": ("R2_ACCOUNT_ID",),
+    "r2Bucket": ("R2_BUCKET",),
+    "r2AccessKeyId": ("R2_ACCESS_KEY_ID",),
+    "r2SecretAccessKey": ("R2_SECRET_ACCESS_KEY",),
+    "r2Prefix": ("R2_PREFIX",),
+    "r2MaxMbps": ("R2_MAX_MBPS",),
     "quality": ("MAX_COPY_KBPS", "TRANSCODE_KBPS"),
     "qualityMbps": ("MAX_COPY_KBPS", "TRANSCODE_KBPS"),
     "bufferWait": ("BUFFER_WAIT",),
@@ -209,6 +234,13 @@ def saved_env(saved: dict) -> dict[str, str]:
     env = {
         "TAILSCALE_SERVE": "0" if conn == "http" else "1",
         "TAILSCALE_FUNNEL": "1" if conn == "funnel" else "0",
+        "MEDIA_DELIVERY": saved["mediaDelivery"],
+        "R2_ACCOUNT_ID": saved["r2AccountId"],
+        "R2_BUCKET": saved["r2Bucket"],
+        "R2_ACCESS_KEY_ID": saved["r2AccessKeyId"],
+        "R2_SECRET_ACCESS_KEY": saved["r2SecretAccessKey"],
+        "R2_PREFIX": saved["r2Prefix"],
+        "R2_MAX_MBPS": str(float(saved["r2MaxMbps"])),
         "BUFFER_WAIT": saved["bufferWait"],
         "LIBRARY_DIRS": ";".join(saved["libraryDirs"]),
         "MEDIA_CONTROL": saved["mediaControl"],
@@ -231,6 +263,12 @@ def saved_env(saved: dict) -> dict[str, str]:
         env["MAX_COPY_KBPS"] = "0"
     elif saved["quality"] == "manual":
         kbps = int(float(saved["qualityMbps"]) * 1000)
+        env["MAX_COPY_KBPS"] = str(kbps)
+        env["TRANSCODE_KBPS"] = str(kbps * 4 // 5)
+    elif saved["mediaDelivery"] == "r2":
+        # The relay no longer carries the film, so Funnel's 4.5 Mbps conversion would only
+        # throw quality away. The host still uploads each segment once: cap that upload.
+        kbps = int(float(saved["r2MaxMbps"]) * 1000)
         env["MAX_COPY_KBPS"] = str(kbps)
         env["TRANSCODE_KBPS"] = str(kbps * 4 // 5)
     return env
@@ -268,6 +306,17 @@ class Settings:
     audio_kbps: int
     audio_filter: str
     hls_time: int
+    # media delivery: local segments, or temporary segments in the host's own R2 bucket
+    media_delivery: str  # local | r2
+    r2_account_id: str
+    r2_bucket: str
+    r2_access_key_id: str
+    r2_secret_access_key: str
+    r2_prefix: str
+    r2_max_mbps: float
+    r2_ahead_s: int  # how far past the room position segments are uploaded
+    r2_behind_s: int  # how far behind it they are kept before cleanup
+    r2_initial_s: int  # uploaded buffer wanted before a stream is handed to the room
     # the host's film folders: the host and co-hosts open videos from them
     buffer_wait: str  # "wait": wait for stalled viewers; "skip": optional 60 s rule (release at 20 s, ignore 60 s)
     library_dirs: tuple[Path, ...]
@@ -301,6 +350,15 @@ class Settings:
         if self.tailscale_funnel:
             return "funnel"
         return "serve" if self.tailscale_serve else "http"
+
+    @property
+    def r2_configured(self) -> bool:
+        return bool(self.r2_account_id and self.r2_bucket and self.r2_access_key_id
+                    and self.r2_secret_access_key)
+
+    @property
+    def r2_enabled(self) -> bool:
+        return self.media_delivery == "r2" and self.r2_configured
 
     @property
     def ai_label(self) -> str:
@@ -397,7 +455,9 @@ def get_settings() -> Settings:
     provider = _str(v, "AI_PROVIDER").lower()
     provider = provider if provider in AI_PRESETS else "custom" if provider else "deepseek"
     preset = AI_PRESETS[provider]
-    auto = funnel and saved["quality"] == "auto"
+    delivery = _str(v, "MEDIA_DELIVERY", "local").lower()
+    delivery = delivery if delivery in ("local", "r2") else "local"
+    auto = funnel and delivery != "r2" and saved["quality"] == "auto"
     return Settings(
         host=_str(v, "HOST"),
         port=_int(v, "PORT", 8000),
@@ -417,11 +477,22 @@ def get_settings() -> Settings:
         hdr_tonemap=_str(v, "HDR_TONEMAP", "auto").lower(),
         transcode_kbps=_int(v, "TRANSCODE_KBPS", FUNNEL_TRANSCODE_KBPS if auto else 5000),
         max_copy_kbps=_int(v, "MAX_COPY_KBPS", FUNNEL_COPY_KBPS if auto else 0),
-        funnel_budget_kbps=_int(v, "FUNNEL_BUDGET_KBPS", FUNNEL_BUDGET_KBPS if auto else 0) if funnel else 0,
+        funnel_budget_kbps=(_int(v, "FUNNEL_BUDGET_KBPS", FUNNEL_BUDGET_KBPS if auto else 0)
+                            if funnel and delivery != "r2" else 0),
         max_height=_int(v, "MAX_HEIGHT", 1080),
         audio_kbps=_int(v, "AUDIO_KBPS", 192),
         audio_filter=_str(v, "AUDIO_FILTER", "dynaudnorm=f=500:g=15"),
         hls_time=_int(v, "HLS_TIME", 4),
+        media_delivery=delivery,
+        r2_account_id=_str(v, "R2_ACCOUNT_ID"),
+        r2_bucket=_str(v, "R2_BUCKET"),
+        r2_access_key_id=_str(v, "R2_ACCESS_KEY_ID"),
+        r2_secret_access_key=_str(v, "R2_SECRET_ACCESS_KEY"),
+        r2_prefix=_str(v, "R2_PREFIX", "cowatch").strip("/"),
+        r2_max_mbps=max(1.0, min(200.0, _float(v, "R2_MAX_MBPS", 16.0))),
+        r2_ahead_s=max(30, _int(v, "R2_AHEAD_S", 180)),
+        r2_behind_s=max(60, _int(v, "R2_BEHIND_S", 1800)),
+        r2_initial_s=max(4, _int(v, "R2_INITIAL_S", 40)),
         buffer_wait="skip" if _str(v, "BUFFER_WAIT").lower() == "skip" else "wait",
         library_dirs=_paths(v, "LIBRARY_DIRS"),
         media_control="trusted" if _str(v, "MEDIA_CONTROL").lower() == "trusted" else "everyone",

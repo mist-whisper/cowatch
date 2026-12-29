@@ -24,10 +24,11 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from .addons import subtitle_lang
 from .config import Settings
+from .r2 import R2Publisher
 
 log = logging.getLogger("cowatch.media")
 
@@ -815,6 +816,7 @@ class HlsStream:
         self.info = info
         self.audio = audio
         self.proc: Optional[subprocess.Popen] = None
+        self.paused = False
         self.first_pts: Optional[float] = None
         self._log_file = None
 
@@ -856,7 +858,44 @@ class HlsStream:
     def returncode(self) -> Optional[int]:
         return self.proc.poll() if self.proc else None
 
+    def pause_process(self) -> bool:
+        """Suspend ffmpeg (R2 backpressure); the local playlist simply stops growing."""
+        if not self.running or self.paused or self.proc is None:
+            return False
+        try:
+            if os.name == "nt":
+                import ctypes
+                result = ctypes.windll.ntdll.NtSuspendProcess(self.proc._handle)  # type: ignore[attr-defined]
+                if result != 0:
+                    return False
+            else:
+                import signal
+                os.kill(self.proc.pid, signal.SIGSTOP)
+        except (AttributeError, OSError):
+            return False
+        self.paused = True
+        return True
+
+    def resume_process(self) -> bool:
+        if self.proc is None or not self.paused:
+            return False
+        try:
+            if os.name == "nt":
+                import ctypes
+                result = ctypes.windll.ntdll.NtResumeProcess(self.proc._handle)  # type: ignore[attr-defined]
+                if result != 0:
+                    return False
+            else:
+                import signal
+                os.kill(self.proc.pid, signal.SIGCONT)
+        except (AttributeError, OSError):
+            return False
+        self.paused = False
+        return True
+
     def stop(self) -> None:
+        if self.paused:
+            self.resume_process()
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -984,7 +1023,8 @@ class MediaSession:
     """The open film: its probe info and the HLS stream currently being produced."""
 
     def __init__(self, cfg: Settings, source: MediaSource, info: ProbeInfo, audio_index: Optional[int] = None,
-                 remote: int = 0, viewers_hevc: Optional[Iterable[dict]] = None):
+                 remote: int = 0, viewers_hevc: Optional[Iterable[dict]] = None,
+                 position_provider: Optional[Callable[[], float]] = None):
         self.cfg = cfg
         self.source = source
         self.info = info
@@ -997,6 +1037,10 @@ class MediaSession:
         self.audio = choose_audio(info, audio_index)
         self.stream: Optional[HlsStream] = None
         self.stream_start = 0.0
+        self.position_provider = position_provider
+        self.room_token = uuid.uuid4().hex
+        self.publisher: Optional[R2Publisher] = None
+        self.publishers: dict[str, R2Publisher] = {}
         self.lock = asyncio.Lock()
         self.auto_restarts = 0
         self.encoder: Optional[str] = None  # converting: the encoder in use, picked at the first start
@@ -1044,6 +1088,8 @@ class MediaSession:
             # Stop reading the old position right away: for a torrent, both ffmpeg runs
             # would otherwise compete for the same download bandwidth.
             self.stream.stop()
+            if self.publisher is not None:
+                self.publisher.stop_soon(delay=60)
         if self.mode == "transcode" and self.encoder is None:
             self.encoder = await asyncio.to_thread(pick_encoder, self.cfg)
             if self.info.video_codec in HW_DECODE_CODECS:
@@ -1105,12 +1151,35 @@ class MediaSession:
         if old is not None:
             old.stop()
             _remove_later(old.out_dir)
+        self.publisher = None
+        if self.cfg.media_delivery == "r2":
+            if self.cfg.r2_enabled:
+                try:
+                    publisher = R2Publisher(self.cfg, stream, self.stream_start,
+                                            position_provider=self.position_provider,
+                                            room_token=self.room_token)
+                except Exception as exc:
+                    log.warning("R2 delivery is misconfigured (%s); using local segments", exc)
+                else:
+                    self.publisher = publisher
+                    self.publishers[stream.id] = publisher
+                    publisher.start()
+                    await publisher.wait_initial(self.cfg.r2_initial_s)
+            else:
+                log.warning("R2 delivery is selected but R2 is not configured; using local segments")
 
     def stop(self) -> None:
+        if self.publisher is not None:
+            self.publisher.stop_soon(delay=30)
+            self.publisher = None
         if self.stream is not None:
             self.stream.stop()
             _remove_later(self.stream.out_dir, delay=5)
             self.stream = None
+
+    def playlist_for(self, stream_id: str) -> Optional[str]:
+        publisher = self.publishers.get(stream_id)
+        return publisher.playlist() if publisher is not None else None
 
     def produced_end(self) -> float:
         if self.stream is None:
@@ -1135,6 +1204,18 @@ class MediaSession:
         if not self.stream_fits():
             return False  # made for another number of viewers over Funnel (set_remote)
         end, ended = self._stream_progress()
+        publisher = self.publisher
+        if publisher is not None and not publisher.fallback:
+            # A seek is only free inside the retained, contiguously uploaded prefix.
+            # Further ahead, restarting uploads from the target instead of every
+            # segment between here and there; behind the retained window the
+            # objects have been cleaned up.
+            if target < publisher.retained_start_time - 0.5:
+                return False
+            uploaded = publisher.uploaded_end
+            if target <= uploaded:
+                return True
+            return self.stream.running and not ended and target <= uploaded + slack
         if target <= end:
             return True
         return self.stream.running and not ended and target <= end + slack
@@ -1212,6 +1293,8 @@ class MediaSession:
             "hevcBlocker": self.hevc_blocker,
             # The number of viewers over Funnel when it lowered the bitrate or made it convert, else None.
             "funnelViewers": self.remote if self.remote and self.plan_for(self.remote) != self.plan_for(0) else None,
+            "delivery": "r2" if self.publisher is not None else "local",
+            "r2": self.publisher.status() if self.publisher is not None else None,
             "encoder": self.encoder if converting else None,
             "decoder": self.hwaccel if converting else None,
             "toneMap": self.tonemap if converting else None,
@@ -1240,11 +1323,14 @@ class MediaSession:
         if stream is None:
             return {"streamId": None, "producedEnd": 0.0, "ended": False}
         end, ended = self._stream_progress()
-        return {
+        out = {
             "streamId": stream.id,
             "producedEnd": round(end, 2),
             "ended": ended,
         }
+        if self.publisher is not None:
+            out.update(self.publisher.status())
+        return out
 
 
 def _remove_later(path: Path, delay: float = 60.0) -> None:
