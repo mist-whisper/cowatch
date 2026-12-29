@@ -19,6 +19,7 @@ import re
 import secrets
 import time
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -37,6 +38,7 @@ from . import align, cleanup, episodes, filepicker, library, netpanel, onboardin
 from .awake import KeepAwake
 from .version import VERSION
 from .positions import PositionStore
+from .r2 import R2Client, R2Error, validate_r2_values
 from .thumbs import ThumbMaker, ThumbStore
 from .stremio import StremioError
 from .media import (MediaError, MediaSession, MediaSource, clean_title, clear_hls_dir, extract_fonts,
@@ -760,8 +762,8 @@ class Controller:
     def remote_viewers(self) -> int:
         """Viewers who joined over Funnel; one per browser (`viewer` cookie), so that a page
         reconnecting before its old connection is gone does not count twice."""
-        if not cfg.tailscale_funnel:
-            return 0
+        if not cfg.tailscale_funnel or cfg.r2_enabled:
+            return 0  # R2 carries the segments; viewers no longer share the relay
         return len({c.viewer or c.id for c in self.room.clients.values() if c.joined and not c.host})
 
     async def check_remote(self) -> None:
@@ -904,7 +906,8 @@ class Controller:
                 if audio is None and audio_lang:
                     audio = same_language_audio(info, audio_lang)
                 session = MediaSession(cfg, source, info, audio, remote=self.remote_viewers(),
-                                       viewers_hevc=self.joined_hevc())
+                                       viewers_hevc=self.joined_hevc(),
+                                       position_provider=self.room.current_position)
                 self.note_position()  # the same film opened again: from where it is now
                 resume = self.positions.resume_at(source.media_key, session.duration)
                 await self.status("stream_starting", mode=session.mode, reason=session.mode_reason)
@@ -1720,6 +1723,11 @@ async def hls_file(stream_id: str, name: str):
         raise HTTPException(404)
     path = cfg.hls_dir / stream_id / name
     if name.endswith(".m3u8"):
+        session = ctl.session
+        playlist = session.playlist_for(stream_id) if session is not None else None
+        if playlist is not None:
+            return Response(playlist, media_type="application/vnd.apple.mpegurl",
+                            headers={"Cache-Control": "no-cache"})
         try:
             data = path.read_bytes()  # ffmpeg replaces this file while we serve it
         except FileNotFoundError:
@@ -2050,6 +2058,13 @@ async def api_gate_unban(viewer: str, request: Request):
 # ---- settings, sharing and Tailscale: the host only ----------------------------------------------
 class SettingsBody(BaseModel):
     connection: Literal[CHOICES["connection"]]
+    mediaDelivery: Literal[CHOICES["mediaDelivery"]] = "local"
+    r2AccountId: str = Field("", max_length=64)
+    r2Bucket: str = Field("", max_length=63)
+    r2AccessKeyId: str = Field("", max_length=128)
+    r2SecretAccessKey: Optional[str] = Field(None, max_length=256)  # None keeps the saved one
+    r2Prefix: str = Field("cowatch", max_length=128)
+    r2MaxMbps: float = Field(16, ge=1, le=200)
     quality: Literal[CHOICES["quality"]]
     qualityMbps: float = Field(ge=1, le=200)
     bufferWait: Literal[CHOICES["bufferWait"]] = "wait"
@@ -2068,6 +2083,15 @@ class SettingsBody(BaseModel):
     aiModel: str = Field("", max_length=120)
     aiTranslate: Literal[CHOICES["aiTranslate"]] = "trusted"
     addons: Literal[CHOICES["addons"]] = "off"
+
+
+class R2Body(BaseModel):
+    """The settings page's R2 fields before saving: test the bucket as typed."""
+    r2AccountId: str = Field("", max_length=64)
+    r2Bucket: str = Field("", max_length=63)
+    r2AccessKeyId: str = Field("", max_length=128)
+    r2SecretAccessKey: Optional[str] = Field(None, max_length=256)
+    r2Prefix: str = Field("cowatch", max_length=128)
 
 
 class SetupBody(BaseModel):
@@ -2149,8 +2173,10 @@ async def api_settings(request: Request):
     saved = load_saved(cfg.data_dir)
     password = saved.pop("osPassword")
     ai_key = saved.pop("aiApiKey")
+    r2_secret = saved.pop("r2SecretAccessKey")
     return {
-        "values": {**saved, "hasPassword": bool(password), "hasAiKey": bool(ai_key)},
+        "values": {**saved, "hasPassword": bool(password), "hasAiKey": bool(ai_key),
+                   "hasR2Secret": bool(r2_secret)},
         "aiPresets": AI_PRESETS,
         "locked": locked_settings(),
         # what runs now: for the locked choices, the value from .env
@@ -2162,6 +2188,9 @@ async def api_settings(request: Request):
             "osApiKey": cfg.os_api_key, "osUsername": cfg.os_username,
             "aiProvider": cfg.ai_provider, "aiProtocol": cfg.ai_protocol, "aiBaseUrl": cfg.ai_base_url,
             "aiModel": cfg.ai_model, "aiTranslate": cfg.ai_translate, "aiEnabled": cfg.ai_enabled,
+            "mediaDelivery": cfg.media_delivery, "r2AccountId": cfg.r2_account_id,
+            "r2Bucket": cfg.r2_bucket, "r2AccessKeyId": cfg.r2_access_key_id,
+            "r2Prefix": cfg.r2_prefix, "r2MaxMbps": cfg.r2_max_mbps,
             "addons": "on" if ctl.addons.enabled else "off",
         },
         "keyLocked": "ACCESS_KEY" in os.environ,
@@ -2194,7 +2223,35 @@ async def api_settings_save(body: SettingsBody, request: Request):
         values["osPassword"] = saved["osPassword"]
     if values["aiApiKey"] is None:
         values["aiApiKey"] = saved["aiApiKey"]
-    for key in locked_settings():  # .env wins anyway; keep what was saved for the day it goes
+    if values["r2SecretAccessKey"] is None:
+        values["r2SecretAccessKey"] = saved["r2SecretAccessKey"]
+    if values["mediaDelivery"] == "local" and not any(
+            values[key].strip() for key in ("r2AccountId", "r2Bucket", "r2AccessKeyId")):
+        values["r2SecretAccessKey"] = ""  # clearing the fields forgets the secret too
+    locked = locked_settings()
+    # Validate what will actually run: a field locked by .env takes cfg's value.
+    effective = dict(values)
+    cfg_values = {"mediaDelivery": cfg.media_delivery, "r2AccountId": cfg.r2_account_id,
+                  "r2Bucket": cfg.r2_bucket, "r2AccessKeyId": cfg.r2_access_key_id,
+                  "r2SecretAccessKey": cfg.r2_secret_access_key, "r2Prefix": cfg.r2_prefix}
+    for key, value in cfg_values.items():
+        if key in locked:
+            effective[key] = value
+    if effective["mediaDelivery"] == "r2":
+        if not effective["r2AccessKeyId"].strip() or not effective["r2SecretAccessKey"].strip():
+            raise HTTPException(400, detail="r2_credentials_missing")
+        try:
+            account, bucket, prefix = validate_r2_values(
+                effective["r2AccountId"], effective["r2Bucket"], effective["r2Prefix"] or "cowatch")
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from None
+        values["r2AccountId"], values["r2Bucket"], values["r2Prefix"] = account, bucket, prefix
+    else:
+        values["r2AccountId"] = values["r2AccountId"].strip().lower()
+        values["r2Bucket"] = values["r2Bucket"].strip().lower()
+        values["r2Prefix"] = values["r2Prefix"].strip().strip("/") or "cowatch"
+    values["r2AccessKeyId"] = values["r2AccessKeyId"].strip()
+    for key in locked:  # .env wins anyway; keep what was saved for the day it goes
         values[key] = saved[key]
     for key, value in saved.items():  # what this page does not show (the wizard's Tailscale path)
         values.setdefault(key, value)
@@ -2229,6 +2286,28 @@ async def api_ai_test(body: AiBody, request: Request):
     except translate.TranslateError as exc:
         raise HTTPException(400, detail=exc.code) from None
     return {"lines": [text for _, _, text in result.cues], "missing": result.missing}
+
+
+@app.post("/api/settings/r2-test")
+async def api_settings_r2_test(body: R2Body, request: Request):
+    require_local(request)
+    saved = load_saved(cfg.data_dir)
+    secret = body.r2SecretAccessKey if body.r2SecretAccessKey is not None else (
+        cfg.r2_secret_access_key or saved["r2SecretAccessKey"])
+    if not body.r2AccessKeyId.strip() or not secret.strip():
+        raise HTTPException(400, detail="r2_credentials_missing")
+    try:
+        account, bucket, prefix = validate_r2_values(body.r2AccountId, body.r2Bucket,
+                                                     body.r2Prefix or "cowatch")
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from None
+    test_cfg = replace(cfg, media_delivery="r2", r2_account_id=account, r2_bucket=bucket,
+                       r2_access_key_id=body.r2AccessKeyId.strip(),
+                       r2_secret_access_key=secret.strip(), r2_prefix=prefix)
+    try:
+        return await asyncio.to_thread(R2Client(test_cfg).test)
+    except (R2Error, OSError) as exc:
+        return {"ok": False, "error": str(exc)[:500]}
 
 
 @app.post("/api/settings/key")

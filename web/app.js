@@ -56,7 +56,7 @@
     friendRow: $('#friendRow'), friendLink: $('#friendLink'), copyLink: $('#copyLink'), shareHint: $('#shareHint'),
     qrCanvas: $('#qrCanvas'), settingsOverlay: $('#settingsOverlay'), settingsForm: $('#settingsForm'),
     settingsClose: $('#settingsClose'), settingsCancel: $('#settingsCancel'), settingsSave: $('#settingsSave'),
-    settingsWarn: $('#settingsWarn'), qualityMbps: $('#qualityMbps'), dirList: $('#dirList'), dirInput: $('#dirInput'),
+    settingsWarn: $('#settingsWarn'), qualityMbps: $('#qualityMbps'), r2Fields: $('#r2Fields'), r2AccountId: $('#r2AccountId'), r2Bucket: $('#r2Bucket'), r2AccessKeyId: $('#r2AccessKeyId'), r2SecretAccessKey: $('#r2SecretAccessKey'), r2Prefix: $('#r2Prefix'), r2MaxMbps: $('#r2MaxMbps'), r2TestBtn: $('#r2TestBtn'), r2TestOut: $('#r2TestOut'), dirList: $('#dirList'), dirInput: $('#dirInput'),
     dirPick: $('#dirPick'), dirAdd: $('#dirAdd'), osApiKey: $('#osApiKey'), osUsername: $('#osUsername'),
     osPassword: $('#osPassword'), port: $('#port'), torrentUploadLimit: $('#torrentUploadLimit'),
     iceServers: $('#iceServers'), newKeyBtn: $('#newKeyBtn'), gateRemaining: $('#gateRemaining'), gateRenew: $('#gateRenew'), gateRevoke: $('#gateRevoke'),
@@ -3642,6 +3642,15 @@
     // A choice set in .env shows what runs now, read-only.
     const pick = (key, current) => (locked.has(key) ? current : v[key]);
     setRadio('connection', pick('connection', cur.connection));
+    setRadio('mediaDelivery', pick('mediaDelivery', cur.mediaDelivery));
+    el.r2AccountId.value = pick('r2AccountId', cur.r2AccountId);
+    el.r2Bucket.value = pick('r2Bucket', cur.r2Bucket);
+    el.r2AccessKeyId.value = pick('r2AccessKeyId', cur.r2AccessKeyId);
+    el.r2SecretAccessKey.value = '';
+    el.r2SecretAccessKey.placeholder = v.hasR2Secret ? t('r2_secret_saved') : '';
+    el.r2Prefix.value = pick('r2Prefix', cur.r2Prefix);
+    el.r2MaxMbps.value = pick('r2MaxMbps', cur.r2MaxMbps);
+    el.r2TestOut.hidden = true;
     setRadio('quality', pick('quality', cur.maxCopyKbps ? 'manual' : 'original'));
     el.qualityMbps.value = locked.has('quality') && cur.maxCopyKbps ? cur.maxCopyKbps / 1000 : v.qualityMbps;
     setRadio('bufferWait', pick('bufferWait', cur.bufferWait));
@@ -3692,6 +3701,7 @@
     el.settingsWarn.textContent = t(!data.canRestart ? 'settings_no_restart' : data.mediaOpen ? 'settings_restart_media' : 'settings_restart');
     el.settingsWarn.hidden = false;
     renderDirs();
+    renderDelivery();
     renderQuality();
     renderAiKey();
     renderSpeedTest();
@@ -3785,6 +3795,17 @@
   function renderQuality () {
     el.qualityMbps.closest('.field').hidden = radio('quality') !== 'manual';
   }
+  function renderDelivery () {
+    el.r2Fields.hidden = radio('mediaDelivery') !== 'r2';
+  }
+  function r2Body () {
+    const body = {
+      r2AccountId: el.r2AccountId.value.trim(), r2Bucket: el.r2Bucket.value.trim(),
+      r2AccessKeyId: el.r2AccessKeyId.value.trim(), r2Prefix: el.r2Prefix.value.trim() || 'cowatch',
+    };
+    if (el.r2SecretAccessKey.value) body.r2SecretAccessKey = el.r2SecretAccessKey.value.trim();
+    return body;
+  }
   function renderDirs () {
     const locked = !!SH.settings && SH.settings.locked.includes('libraryDirs');
     el.dirList.replaceChildren();
@@ -3813,7 +3834,9 @@
 
   function settingsBody () {
     const body = {
-      connection: radio('connection'), quality: radio('quality'), qualityMbps: Number(el.qualityMbps.value) || 8,
+      connection: radio('connection'), mediaDelivery: radio('mediaDelivery') || 'local',
+      ...r2Body(), r2MaxMbps: Number(el.r2MaxMbps.value) || 16,
+      quality: radio('quality'), qualityMbps: Number(el.qualityMbps.value) || 8,
       bufferWait: radio('bufferWait') || 'wait',
       libraryDirs: SH.dirs, mediaControl: radio('mediaControl'), port: Number(el.port.value) || 0,
       torrentUploadLimit: Math.max(0, Number(el.torrentUploadLimit.value) || 0), iceServers: el.iceServers.value,
@@ -3917,7 +3940,7 @@
   el.settingsCancel.addEventListener('click', closeSettings);
   el.settingsOverlay.addEventListener('mousedown', (e) => { if (e.target === el.settingsOverlay) closeSettings(); });
   el.settingsOverlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSettings(); });
-  el.settingsForm.addEventListener('change', (e) => { if (e.target.name === 'quality') renderQuality(); });
+  el.settingsForm.addEventListener('change', (e) => { if (e.target.name === 'quality') renderQuality(); if (e.target.name === 'mediaDelivery') renderDelivery(); });
   el.dirAdd.addEventListener('click', () => { addDir(el.dirInput.value); el.dirInput.value = ''; });
   el.dirInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); addDir(el.dirInput.value); el.dirInput.value = ''; }
@@ -3927,6 +3950,20 @@
       const res = await api('/api/settings/pick-folder', { json: { title: t('pick_folder_title') } });
       if (res.path) addDir(res.path);
     } catch (err) { toast(errorText(err), 'error'); }
+  });
+  el.r2TestBtn.addEventListener('click', async () => {
+    el.r2TestBtn.disabled = true; el.r2TestBtn.classList.add('busy');
+    el.r2TestOut.hidden = false; el.r2TestOut.textContent = t('r2_testing');
+    try {
+      const res = await api('/api/settings/r2-test', { json: r2Body() });
+      el.r2TestOut.textContent = res.ok
+        ? t('r2_test_ok', { up: res.uploadMbps, down: res.downloadMbps }) + (res.corsOk ? '' : ` ${t('r2_test_cors')}`)
+        : t('r2_test_failed', { error: res.error || '' });
+    } catch (err) {
+      el.r2TestOut.textContent = errorText(err);
+    } finally {
+      el.r2TestBtn.disabled = false; el.r2TestBtn.classList.remove('busy');
+    }
   });
   el.settingsForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -6139,6 +6176,7 @@
         m.targetKbps ? `${(m.targetKbps / 1000).toFixed(1)} Mbps` : ''].filter(Boolean).join(' → '),
       // Lowered (or converted at all) because several friends share Funnel's relay.
       m.funnelViewers ? t('funnel_for', { n: m.funnelViewers }) : '',
+      m.delivery === 'r2' ? t(m.r2 && m.r2.fallback ? 'delivery_r2_fallback' : 'delivery_r2') : '',
       m.audio ? `${(m.audio.codec || '').toUpperCase()} ${m.audio.channels || ''}ch → AAC 2.0` : '',
     ].filter(Boolean);
     const line = document.createElement('div');
