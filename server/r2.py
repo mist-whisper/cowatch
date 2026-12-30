@@ -310,6 +310,7 @@ class R2Publisher:
         self.init = _Init()
         self.ended = False
         self.fallback = False
+        self.failed = False  # strict mode: R2 failed and local fallback is refused
         self.last_error = ""
         self.uploaded_bytes = 0
         self.upload_mbps = 0.0
@@ -394,6 +395,8 @@ class R2Publisher:
             "bufferAheadS": round(max(0.0, uploaded - self._anchor()), 1),
             "uploadMbps": round(self.upload_mbps, 2),
             "fallback": self.fallback,
+            "failed": self.failed,
+            "strict": bool(getattr(self.cfg, "r2_strict", False)),
             "error": self.last_error or None,
         }
 
@@ -411,11 +414,23 @@ class R2Publisher:
             self._refresh()
             if self.init.uploaded and self.uploaded_end - self.stream_start >= wanted:
                 return True
+            # The host plays local segments, so a locally generated buffer is
+            # enough to open the room; uploads keep following the position and
+            # viewers buffer (and hold the room) until their prefix arrives.
+            if not getattr(self.cfg, "r2_strict", False) and \
+                    (self.stream.out_dir / "init.mp4").is_file() and \
+                    self.generated_end - self.stream_start >= wanted:
+                return True
             if self.ended and self.init.uploaded and self.uploaded_end >= self.generated_end - 0.01:
                 return True
-            if self.fallback:
+            if self.fallback or self.failed:
                 return False
             await asyncio.sleep(0.1)
+        if getattr(self.cfg, "r2_strict", False):
+            self.failed = True
+            self.last_error = "R2 strict mode: initial buffer timed out; not falling back to local"
+            log.warning("R2 strict mode: initial buffer timed out for stream %s", self.stream.id)
+            return False
         self.fallback = True
         if not self.last_error:
             self.last_error = "R2 initial buffer timed out; local segments are being used"
@@ -497,6 +512,12 @@ class R2Publisher:
         ][:16]
         if candidates:
             await asyncio.gather(*(self._upload_segment(segment) for segment in candidates))
+        if (self.fallback or self.failed) and self.init.uploaded and \
+                self.uploaded_end >= min(generated, desired_end) - 0.01:
+            self.fallback = False
+            self.failed = False
+            self.last_error = ""
+            log.info("R2 recovered for stream %s; local fallback off", self.stream.id)
         await self._cleanup_behind(anchor)
 
     def _backpressure(self, anchor: float, generated: float) -> None:
@@ -553,10 +574,15 @@ class R2Publisher:
         item.attempts += 1
         item.next_retry = time.monotonic() + min(30.0, 0.5 * (2 ** min(item.attempts, 6)))
         self.last_error = str(exc)[:300]
-        if item.attempts >= 5 and not self.fallback:
-            self.fallback = True
-            log.warning("R2 upload is failing for stream %s; local fallback on: %s",
-                        self.stream.id, self.last_error)
+        if item.attempts >= 5 and not self.fallback and not self.failed:
+            if getattr(self.cfg, "r2_strict", False):
+                self.failed = True
+                log.warning("R2 strict mode: upload failing for stream %s; "
+                            "not falling back to local: %s", self.stream.id, self.last_error)
+            else:
+                self.fallback = True
+                log.warning("R2 upload is failing for stream %s; local fallback on: %s",
+                            self.stream.id, self.last_error)
 
     async def _cleanup_behind(self, anchor: float) -> None:
         cutoff = anchor - self.cfg.r2_behind_s
@@ -575,7 +601,10 @@ class R2Publisher:
                 pass
 
     # ---- playlist ----------------------------------------------------------
-    def playlist(self) -> str:
+    def playlist(self, local: bool = False) -> str:
+        """The viewers' playlist points at R2; the host's (local=True) points at
+        the segments on this computer, uploaded or not. Same stream, same
+        segments, two playlists."""
         self._refresh()
         retained = self.retained_start_index
         rows: list[tuple[_Segment, str]] = []
@@ -583,7 +612,9 @@ class R2Publisher:
             segment = self.segments[name]
             if segment.deleted:
                 continue
-            if segment.uploaded and self.init.uploaded:
+            if local and (self.stream.out_dir / name).is_file():
+                url = name
+            elif segment.uploaded and self.init.uploaded:
                 url = self.client.presign_get(self._key(name))
             elif self.fallback and (self.stream.out_dir / name).is_file():
                 url = name
@@ -593,7 +624,7 @@ class R2Publisher:
 
         durations = [segment.duration for segment, _ in rows]
         target = max([self.cfg.hls_time] + [math.ceil(d) for d in durations])
-        if self.init.uploaded:
+        if self.init.uploaded and not local:
             init_uri = self.client.presign_get(self._key("init.mp4"))
         else:
             init_uri = "init.mp4"

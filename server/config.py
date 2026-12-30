@@ -107,6 +107,7 @@ for _id in ("deepseek", "claude", "gemini", "kimi", "openai", "openrouter"):
 CHOICES = {
     "connection": ("funnel", "serve", "http"),
     "mediaDelivery": ("local", "r2"),
+    "r2Strict": ("off", "on"),  # strict: R2 failure stops instead of falling back to local
     "quality": ("auto", "original", "manual"),
     "bufferWait": ("wait", "skip"),
     "mediaControl": ("everyone", "trusted"),
@@ -133,7 +134,8 @@ DEFAULTS = {
     "r2AccessKeyId": "",
     "r2SecretAccessKey": "",
     "r2Prefix": "cowatch",
-    "r2MaxMbps": 16,  # R2 + automatic quality: copy up to this, convert heavier files to 80%
+    "r2MaxMbps": 16,
+    "r2Strict": "off",  # R2 + automatic quality: copy up to this, convert heavier files to 80%
     "quality": "auto",  # auto: Funnel converts heavier files, Serve sends the original · original · manual
     "qualityMbps": 8,  # manual: files above this are converted to 80% of it
     "bufferWait": "wait",  # wait: everyone waits · skip: the 60 s rule (stop waiting after 20 s, ignore stalls for 60 s)
@@ -168,6 +170,7 @@ ENV_NAMES = {
     "r2SecretAccessKey": ("R2_SECRET_ACCESS_KEY",),
     "r2Prefix": ("R2_PREFIX",),
     "r2MaxMbps": ("R2_MAX_MBPS",),
+    "r2Strict": ("R2_STRICT",),
     "quality": ("MAX_COPY_KBPS", "TRANSCODE_KBPS"),
     "qualityMbps": ("MAX_COPY_KBPS", "TRANSCODE_KBPS"),
     "bufferWait": ("BUFFER_WAIT",),
@@ -256,6 +259,7 @@ def saved_env(saved: dict) -> dict[str, str]:
         "R2_SECRET_ACCESS_KEY": saved["r2SecretAccessKey"],
         "R2_PREFIX": saved["r2Prefix"],
         "R2_MAX_MBPS": str(float(saved["r2MaxMbps"])),
+        "R2_STRICT": "1" if saved["r2Strict"] == "on" else "0",
         "BUFFER_WAIT": saved["bufferWait"],
         "LIBRARY_DIRS": ";".join(saved["libraryDirs"]),
         "MEDIA_CONTROL": saved["mediaControl"],
@@ -336,6 +340,7 @@ class Settings:
     r2_ahead_s: int  # how far past the room position segments are uploaded
     r2_behind_s: int  # how far behind it they are kept before cleanup
     r2_initial_s: int  # uploaded buffer wanted before a stream is handed to the room
+    r2_strict: bool  # failure stops playback with an error instead of local fallback
     # the host's film folders: the host and co-hosts open videos from them
     buffer_wait: str  # "wait": wait for stalled viewers; "skip": optional 60 s rule (release at 20 s, ignore 60 s)
     library_dirs: tuple[Path, ...]
@@ -527,6 +532,7 @@ def get_settings() -> Settings:
         r2_ahead_s=max(30, _int(v, "R2_AHEAD_S", 180)),
         r2_behind_s=max(60, _int(v, "R2_BEHIND_S", 1800)),
         r2_initial_s=max(4, _int(v, "R2_INITIAL_S", 40)),
+        r2_strict=_int(v, "R2_STRICT", 0) != 0,
         buffer_wait="skip" if _str(v, "BUFFER_WAIT").lower() == "skip" else "wait",
         library_dirs=_paths(v, "LIBRARY_DIRS"),
         media_control="trusted" if _str(v, "MEDIA_CONTROL").lower() == "trusted" else "everyone",

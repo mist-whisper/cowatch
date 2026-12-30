@@ -1181,9 +1181,9 @@ class MediaSession:
         """R2 was asked for but its segments are coming from this computer again."""
         return self.publisher is not None and self.publisher.fallback
 
-    def playlist_for(self, stream_id: str) -> Optional[str]:
+    def playlist_for(self, stream_id: str, local: bool = False) -> Optional[str]:
         publisher = self.publishers.get(stream_id)
-        return publisher.playlist() if publisher is not None else None
+        return publisher.playlist(local=local) if publisher is not None else None
 
     def produced_end(self) -> float:
         if self.stream is None:

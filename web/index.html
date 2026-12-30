@@ -60,6 +60,7 @@
         <button type="button" id="loaderCancel" class="ghost" data-i18n="open_cancel" hidden></button>
       </div>
       <div class="screen-tag" id="screenTag" hidden></div>
+      <button type="button" id="skipBtn" class="skip-btn" hidden></button>
       <div class="share-asks" id="shareAsks" hidden></div>
       <div class="share-asks gate-asks" id="gateAsks" hidden></div>
       <div class="resume-asks" id="resumeAsks" hidden></div>
@@ -283,6 +284,7 @@
                   <button type="button" id="tsOpen" class="ghost" data-i18n="ts_open" hidden></button>
                   <button type="button" id="shareRetry" class="ghost" data-i18n="share_retry" hidden></button>
                 </div>
+                <p class="r2-warn" id="r2Warn" hidden></p>
                 <p class="hint" id="tsHint" hidden></p>
                 <p class="hint update-note" id="updateNote" hidden></p>
                 <div class="inline-form" id="friendRow">
@@ -294,7 +296,7 @@
                 <p class="hint" data-i18n="conn_switch_hint"></p>
                 <p class="share-gate" id="shareGate"></p>
               </div>
-              <div class="qr-wrap" id="qrWrap" hidden><canvas class="qr" id="qrCanvas" hidden></canvas></div>
+              <div class="qr-side" id="qrSide" hidden><div class="qr-wrap" id="qrWrap" hidden><canvas class="qr" id="qrCanvas" hidden></canvas></div><div class="qr-side-slot" id="qrSideSlot"></div></div>
             </section>
             <section class="audience-share" id="audienceShare" hidden>
               <h2 data-i18n="panel_connection"></h2>
@@ -304,7 +306,7 @@
                 <button type="button" id="audienceCopy" class="primary" data-i18n="share_copy"></button>
                 <button type="button" id="audienceQrToggle" class="ghost" data-i18n="share_qr" aria-expanded="false"></button>
               </div>
-              <div class="qr-wrap" id="audienceQrWrap" hidden><canvas class="qr" id="audienceQrCanvas"></canvas></div>
+              <div class="qr-side" id="audienceQrSide" hidden><div class="qr-wrap" id="audienceQrWrap" hidden><canvas class="qr" id="audienceQrCanvas"></canvas></div></div>
             </section>
             <div class="pwa-install pwa-share" id="pwaShare" hidden>
               <span class="pwa-install-copy"></span>
@@ -392,6 +394,12 @@
         </div>
         <div class="info" id="mediaInfo"></div>
         <button type="button" id="nextBtn" class="next-btn" hidden></button>
+        <div class="skip-marks" id="skipMarks" hidden>
+          <span class="hint" id="skipMarksInfo"></span>
+          <button type="button" class="ghost" id="markIntro" data-i18n="mark_intro"></button>
+          <button type="button" class="ghost" id="markOutro" data-i18n="mark_outro"></button>
+          <button type="button" class="ghost" id="markClear" data-i18n="mark_clear"></button>
+        </div>
         <label class="field" id="audioField" hidden><span data-i18n="audio_track"></span><select id="audioSel"></select></label>
         <div class="info" id="torrentInfo"></div>
         <div class="tor-tools" id="torrentTools" hidden>
@@ -613,6 +621,7 @@
             <label class="field" data-key="r2Prefix"><span data-i18n="r2_prefix"></span><input id="r2Prefix" autocomplete="off" spellcheck="false"></label>
             <label class="field" data-key="r2MaxMbps"><span data-i18n="r2_max_mbps"></span><input id="r2MaxMbps" type="number" min="1" max="200" step="0.5"></label>
           </div>
+          <label class="choice" data-key="r2Strict"><input type="checkbox" id="r2Strict"><span><b data-i18n="r2_strict"></b><small data-i18n="r2_strict_hint"></small></span></label>
           <p class="hint" data-i18n="r2_hint"></p>
           <div class="inline-form"><button type="button" id="r2TestBtn" data-i18n="r2_test"></button></div>
           <p class="hint" id="r2TestOut" hidden></p>

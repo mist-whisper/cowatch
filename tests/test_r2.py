@@ -275,3 +275,97 @@ def test_settings_r2_secret_is_masked_kept_and_validated(tmp_path, monkeypatch):
         response = host.post("/api/settings", json=missing)
         assert response.status_code == 400
         assert response.json()["detail"] == "r2_credentials_missing"
+
+
+def test_host_playlist_is_local_viewer_playlist_is_r2(tmp_path):
+    async def run():
+        stream = FakeStream(tmp_path / "stream", count=8)
+        client = FakeClient(fail={"seg_00002.m4s"})
+        publisher = R2Publisher(r2_cfg(), stream, 100.0, position_provider=lambda: 100.0,
+                                room_token="room", client=client)
+        await publisher._tick()
+        viewer = publisher.playlist()
+        host = publisher.playlist(local=True)
+        # Uploads stalled at seg 2: viewers see the uploaded prefix only,
+        # the host already sees every locally generated segment.
+        assert viewer.count("seg_") == 2
+        assert "https://r2.example/" in viewer
+        assert host.count("seg_") == 8
+        assert "https://r2.example/" not in host
+        assert '#EXT-X-MAP:URI="init.mp4"' in host
+        assert "\nseg_00007.m4s\n" in host
+        # Local initial buffer opens the room without waiting for uploads.
+        assert await publisher.wait_initial(8, timeout=1)
+        assert not publisher.fallback
+
+    asyncio.run(run())
+
+
+def test_hls_playlist_local_only_for_host_at_this_computer(tmp_path, monkeypatch):
+    stream = FakeStream(tmp_path / "stream", count=4)
+    client = FakeClient()
+    publisher = R2Publisher(r2_cfg(), stream, 0.0, position_provider=lambda: 0.0,
+                            room_token="room", client=client)
+    publisher._refresh()
+    publisher.init.uploaded = True
+    for name in publisher.order:
+        publisher.segments[name].uploaded = True
+    info = ProbeInfo(duration=300.0, size=1, start_time=0.0, format_name="matroska",
+                     bitrate_kbps=8000, video={"codec_name": "h264", "pix_fmt": "yuv420p"},
+                     audio=[])
+    session = MediaSession(r2_cfg(), MediaSource(kind="file", url="x.mkv", title="X", size=1,
+                                                 media_key="k"), info)
+    session.stream = stream
+    session.publishers = {stream.id: publisher}
+    monkeypatch.setattr(main.ctl, "session", session)
+    url = f"/hls/{stream.id}/index.m3u8"
+    with TestClient(app, **HOST) as host:
+        local = host.get(url)
+        assert local.status_code == 200
+        assert "https://r2.example/" not in local.text
+        assert "\nseg_00000.m4s\n" in local.text
+        # Same loopback connection, but proxy headers: a Tunnel/Funnel viewer
+        # (or the host on that link) gets the R2 playlist, never the local one.
+        proxied = host.get(url, headers={"cf-connecting-ip": "203.0.113.9",
+                                         "host": "watch.example.com"})
+        assert "https://r2.example/" in proxied.text
+        forwarded = host.get(url, headers={"x-forwarded-for": "203.0.113.9"})
+        assert "https://r2.example/" in forwarded.text
+
+
+def test_r2_strict_mode_refuses_local_fallback(tmp_path):
+    async def run():
+        stream = FakeStream(tmp_path / "stream", count=8)
+        client = FakeClient(fail={"seg_00000.m4s"})
+        publisher = R2Publisher(r2_cfg(r2_strict=True), stream, 100.0,
+                                position_provider=lambda: 100.0, room_token="room", client=client)
+        for _ in range(5):
+            await publisher._tick()
+            for seg in publisher.segments.values():
+                seg.next_retry = 0
+        assert publisher.failed
+        assert not publisher.fallback
+        status = publisher.status()
+        assert status["failed"] and status["strict"] and not status["fallback"]
+        # Viewer playlist does not fill the gap with local segments.
+        assert "\nseg_00000.m4s\n" not in publisher.playlist()
+
+    asyncio.run(run())
+
+
+def test_r2_fallback_visible_and_recovers(tmp_path):
+    async def run():
+        stream = FakeStream(tmp_path / "stream", count=8)
+        client = FakeClient(fail={"seg_00002.m4s"})
+        publisher = R2Publisher(r2_cfg(), stream, 100.0, position_provider=lambda: 100.0,
+                                room_token="room", client=client)
+        await publisher._tick()
+        publisher.fallback = True
+        assert publisher.status()["fallback"]  # visible to the host UI
+        client.fail = set()
+        for seg in publisher.segments.values():
+            seg.next_retry = 0
+        await publisher._tick()
+        assert not publisher.fallback  # recovered: warning clears
+
+    asyncio.run(run())

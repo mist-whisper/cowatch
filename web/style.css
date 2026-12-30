@@ -1541,3 +1541,39 @@ button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
   .entrance-list .choice { padding: 5px 8px; }
   .entrance-list .choice.unavailable small { display: none; }
 }
+
+/* preview.4: icon-only buttons whose svg had no size rendered as an empty box */
+#settingsClose svg.line, #setupClose svg.line, .chat-close svg.line,
+.mini-close svg.line, .cam-big-close svg.line { width: 18px; height: 18px; display: block; }
+#settingsClose, #setupClose { display: inline-grid; place-items: center; padding: 8px; }
+/* QR opens sideways: the popover widens to the left, QR in the right column,
+   instead of growing downwards and needing a scroll. */
+.conn-pop { transition: width .18s ease; }
+.conn-pop.qr-open { width: min(680px, calc(100vw - 24px)); }
+.conn-pop.qr-open .share-card { display: grid; grid-template-columns: minmax(0, 1fr) 176px; gap: 18px; }
+.conn-pop.qr-open .audience-share { position: relative; padding-right: 194px; min-height: 170px; }
+.conn-pop.qr-open .audience-share .qr-side { position: absolute; right: 0; top: 0; }
+.qr-side { border-left: 1px solid var(--line); padding-left: 18px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.qr-side[hidden] { display: none !important; }
+.qr-side .qr-wrap { margin-top: 0; }
+.qr-side .qr { width: 150px; height: 150px; }
+.qr-side-slot { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.qr-side-slot .share-head-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 640px) and (orientation: portrait) {
+  .conn-pop.qr-open .share-card { grid-template-columns: minmax(0, 1fr); }
+  .conn-pop.qr-open .audience-share { padding-right: 0; min-height: 0; }
+  .conn-pop.qr-open .audience-share .qr-side { position: static; }
+  .qr-side { border-left: 0; padding-left: 0; align-items: center; }
+}
+
+.r2-warn { margin: 8px 0; padding: 9px 12px; border-radius: 10px; font-weight: 600;
+  color: var(--warn, #ffb020); background: rgba(255, 176, 32, .12);
+  border: 1px solid rgba(255, 176, 32, .45); }
+.r2-warn[hidden] { display: none !important; }
+
+.skip-btn { position: absolute; right: 18px; bottom: 76px; z-index: 9; padding: 10px 18px;
+  border-radius: 999px; border: 1px solid rgba(255,255,255,.35); color: #fff;
+  background: rgba(10,14,20,.72); backdrop-filter: blur(10px); font-weight: 600; cursor: pointer; }
+.skip-btn[hidden] { display: none !important; }
+.skip-marks { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.skip-marks[hidden] { display: none !important; }

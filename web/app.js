@@ -7,7 +7,7 @@
   const $ = (sel) => document.querySelector(sel);
   const el = {
     video: $('#video'), stage: $('#stage'), subPrimary: $('#subPrimary'), subSecondary: $('#subSecondary'), assCanvas: $('#assCanvas'),
-    empty: $('#empty'), emptyText: $('#emptyText'), emptyPick: $('#emptyPick'), centerMsg: $('#centerMsg'), controls: $('#controls'), seekBar: $('#seekBar'), seekPlayed: $('#seekPlayed'), gateBadge: $('#gateBadge'), toolbarToggle: $('#toolbarToggle'), shareGate: $('#shareGate'), qrToggle: $('#qrToggle'), qrWrap: $('#qrWrap'), audienceShare: $('#audienceShare'), audienceNow: $('#audienceNow'), audienceLink: $('#audienceLink'), audienceCopy: $('#audienceCopy'), audienceQrToggle: $('#audienceQrToggle'), audienceQrWrap: $('#audienceQrWrap'), audienceQrCanvas: $('#audienceQrCanvas'), gateWaitPage: $('#gateWaitPage'), gateWaitText: $('#gateWaitText'), gateWaitMeta: $('#gateWaitMeta'),
+    empty: $('#empty'), emptyText: $('#emptyText'), emptyPick: $('#emptyPick'), centerMsg: $('#centerMsg'), controls: $('#controls'), seekBar: $('#seekBar'), seekPlayed: $('#seekPlayed'), gateBadge: $('#gateBadge'), toolbarToggle: $('#toolbarToggle'), shareGate: $('#shareGate'), qrToggle: $('#qrToggle'), qrWrap: $('#qrWrap'), qrSide: $('#qrSide'), qrSideSlot: $('#qrSideSlot'), audienceShare: $('#audienceShare'), audienceNow: $('#audienceNow'), audienceLink: $('#audienceLink'), audienceCopy: $('#audienceCopy'), audienceQrToggle: $('#audienceQrToggle'), audienceQrWrap: $('#audienceQrWrap'), audienceQrSide: $('#audienceQrSide'), audienceQrCanvas: $('#audienceQrCanvas'), gateWaitPage: $('#gateWaitPage'), gateWaitText: $('#gateWaitText'), gateWaitMeta: $('#gateWaitMeta'),
     produced: $('#produced'), playBtn: $('#playBtn'), backBtn: $('#backBtn'), fwdBtn: $('#fwdBtn'), tapSeek: $('#tapSeek'),
     timeLabel: $('#timeLabel'), muteBtn: $('#muteBtn'), volume: $('#volume'), fsBtn: $('#fsBtn'),
     filmTitle: $('#filmTitle'), members: $('#members'), conn: $('#conn'), uiLang: $('#uiLang'),
@@ -57,7 +57,7 @@
     connBtn: $('#connBtn'), connDot: $('#connDot'), connPop: $('#connPop'), entranceList: $('#entranceList'),
     qrCanvas: $('#qrCanvas'), settingsOverlay: $('#settingsOverlay'), settingsForm: $('#settingsForm'),
     settingsClose: $('#settingsClose'), settingsCancel: $('#settingsCancel'), settingsSave: $('#settingsSave'),
-    settingsWarn: $('#settingsWarn'), qualityMbps: $('#qualityMbps'), r2Fields: $('#r2Fields'), r2AccountId: $('#r2AccountId'), r2Bucket: $('#r2Bucket'), r2AccessKeyId: $('#r2AccessKeyId'), r2SecretAccessKey: $('#r2SecretAccessKey'), r2Prefix: $('#r2Prefix'), r2MaxMbps: $('#r2MaxMbps'), r2TestBtn: $('#r2TestBtn'), r2TestOut: $('#r2TestOut'), dirList: $('#dirList'), dirInput: $('#dirInput'),
+    settingsWarn: $('#settingsWarn'), qualityMbps: $('#qualityMbps'), r2Fields: $('#r2Fields'), r2AccountId: $('#r2AccountId'), r2Bucket: $('#r2Bucket'), r2AccessKeyId: $('#r2AccessKeyId'), r2SecretAccessKey: $('#r2SecretAccessKey'), r2Prefix: $('#r2Prefix'), r2MaxMbps: $('#r2MaxMbps'), r2Strict: $('#r2Strict'), r2Warn: $('#r2Warn'), skipBtn: $('#skipBtn'), skipMarks: $('#skipMarks'), skipMarksInfo: $('#skipMarksInfo'), markIntro: $('#markIntro'), markOutro: $('#markOutro'), markClear: $('#markClear'), r2TestBtn: $('#r2TestBtn'), r2TestOut: $('#r2TestOut'), dirList: $('#dirList'), dirInput: $('#dirInput'),
     dirPick: $('#dirPick'), dirAdd: $('#dirAdd'), osApiKey: $('#osApiKey'), osUsername: $('#osUsername'),
     osPassword: $('#osPassword'), port: $('#port'), torrentUploadLimit: $('#torrentUploadLimit'),
     iceServers: $('#iceServers'), tunnelEnabled: $('#tunnelEnabled'), tunnelFields: $('#tunnelFields'), tunnelHostname: $('#tunnelHostname'), tunnelToken: $('#tunnelToken'), tunnelProtocol: $('#tunnelProtocol'), newKeyBtn: $('#newKeyBtn'), gateRemaining: $('#gateRemaining'), gateRenew: $('#gateRenew'), gateRevoke: $('#gateRevoke'),
@@ -3627,6 +3627,8 @@
   el.audienceQrToggle.addEventListener('click', () => {
     const show = el.audienceQrWrap.hidden;
     el.audienceQrWrap.hidden = !show;
+    el.audienceQrSide.hidden = !show;
+    el.connPop.classList.toggle('qr-open', show);
     el.audienceQrToggle.setAttribute('aria-expanded', String(show));
     if (!show || typeof qrcode !== 'function') return;
     const qr = qrcode(0, 'M'); qr.addData(S.shareLink || location.href); qr.make();
@@ -3700,6 +3702,7 @@
     el.r2SecretAccessKey.placeholder = v.hasR2Secret ? t('r2_secret_saved') : '';
     el.r2Prefix.value = pick('r2Prefix', cur.r2Prefix);
     el.r2MaxMbps.value = pick('r2MaxMbps', cur.r2MaxMbps);
+    el.r2Strict.checked = pick('r2Strict', cur.r2Strict) === 'on';
     el.r2TestOut.hidden = true;
     setRadio('quality', pick('quality', cur.maxCopyKbps ? 'manual' : 'original'));
     el.qualityMbps.value = locked.has('quality') && cur.maxCopyKbps ? cur.maxCopyKbps / 1000 : v.qualityMbps;
@@ -3888,7 +3891,7 @@
   function settingsBody () {
     const body = {
       connection: radio('connection'), mediaDelivery: radio('mediaDelivery') || 'local',
-      ...r2Body(), r2MaxMbps: Number(el.r2MaxMbps.value) || 16,
+      ...r2Body(), r2MaxMbps: Number(el.r2MaxMbps.value) || 16, r2Strict: el.r2Strict.checked ? 'on' : 'off',
       quality: radio('quality'), qualityMbps: Number(el.qualityMbps.value) || 8,
       bufferWait: radio('bufferWait') || 'wait',
       libraryDirs: SH.dirs, mediaControl: radio('mediaControl'), port: Number(el.port.value) || 0,
@@ -6224,10 +6227,55 @@
     if (!encoder) return '';
     return GPU_ENCODERS[encoder] ? t('encoder_gpu', { name: GPU_ENCODERS[encoder] }) : t('encoder_cpu');
   }
+  // ---- manual skip-intro / skip-outro marks (per series, host marks) ----
+  function skipMarksOf () { return (S.media && S.media.skip && S.media.skip.marks) || null; }
+  function renderSkipMarks (m) {
+    el.skipMarks.hidden = !(S.isHost && m);
+    if (el.skipMarks.hidden) return;
+    const marks = skipMarksOf();
+    el.skipMarksInfo.textContent = marks
+      ? t('marks_info', { intro: marks.introEnd ? fmtTime(marks.introEnd) : '—', outro: marks.outroStart ? fmtTime(marks.outroStart) : '—' })
+      : t('marks_none');
+    el.markClear.hidden = !marks;
+  }
+  async function saveSkipMark (patch) {
+    const marks = { ...(skipMarksOf() || {}), ...patch };
+    try {
+      await api('/api/skipmarks', { json: { introEnd: marks.introEnd ?? null, outroStart: marks.outroStart ?? null } });
+    } catch (err) { toast(errorText(err), 'error'); }
+  }
+  el.markIntro.addEventListener('click', () => saveSkipMark({ introEnd: Math.round(expectedPosition() * 10) / 10 }));
+  el.markOutro.addEventListener('click', () => saveSkipMark({ outroStart: Math.round(expectedPosition() * 10) / 10 }));
+  el.markClear.addEventListener('click', async () => {
+    try { await api('/api/skipmarks', { method: 'DELETE' }); } catch (err) { toast(errorText(err), 'error'); }
+  });
+  // The skip button appears inside the marked intro/outro, for everyone;
+  // skipping is always a click, never automatic.
+  let skipTarget = null;
+  setInterval(() => {
+    const marks = skipMarksOf();
+    const pos = S.media ? expectedPosition() : 0;
+    skipTarget = null;
+    if (marks && marks.introEnd && pos < marks.introEnd - 0.5) {
+      skipTarget = { to: marks.introEnd, label: t('skip_intro') };
+    } else if (marks && marks.outroStart && pos >= marks.outroStart) {
+      skipTarget = { to: null, label: t(S.media.next ? 'skip_outro_next' : 'skip_outro') };
+    }
+    el.skipBtn.hidden = !skipTarget;
+    if (skipTarget) el.skipBtn.textContent = skipTarget.label;
+  }, 500);
+  el.skipBtn.addEventListener('click', () => {
+    if (!skipTarget) return;
+    if (skipTarget.to !== null) seekTo(skipTarget.to);
+    else if (S.media && S.media.next && canOpenNext()) openNext();
+    else if (S.media) seekTo(Math.max(0, (S.media.duration || 0) - 1));
+  });
+
   function renderMediaInfo () {
     const m = S.media;
     el.mediaInfo.replaceChildren();
-    if (!m) return;
+    if (!m) { el.r2Warn.hidden = true; el.skipMarks.hidden = true; el.skipBtn.hidden = true; return; }
+    renderSkipMarks(m);
     const modeText = m.videoCodec === 'hevc' && m.mode === 'copy'
       ? t('hevc_copy')
       : (m.hevcBlocker
@@ -6245,7 +6293,7 @@
         m.targetKbps ? `${(m.targetKbps / 1000).toFixed(1)} Mbps` : ''].filter(Boolean).join(' → '),
       // Lowered (or converted at all) because several friends share Funnel's relay.
       m.funnelViewers ? t('funnel_for', { n: m.funnelViewers }) : '',
-      m.delivery === 'r2' ? t(m.r2 && m.r2.fallback ? 'delivery_r2_fallback' : 'delivery_r2') : '',
+      m.delivery === 'r2' ? t(m.r2 && m.r2.failed ? 'r2_failed' : m.r2 && m.r2.fallback ? 'delivery_r2_fallback' : 'delivery_r2') : '',
       m.audio ? `${(m.audio.codec || '').toUpperCase()} ${m.audio.channels || ''}ch → AAC 2.0` : '',
     ].filter(Boolean);
     const line = document.createElement('div');
@@ -6253,6 +6301,15 @@
     strong.textContent = m.title;
     line.append(strong, document.createElement('br'), parts.join(' · '));
     el.mediaInfo.appendChild(line);
+    const r2Bad = m.delivery === 'r2' && m.r2 && (m.r2.fallback || m.r2.failed);
+    if (r2Bad) {
+      const warn = document.createElement('div');
+      warn.className = 'r2-warn';
+      warn.textContent = t(m.r2.failed ? 'r2_failed' : 'r2_fallback_warn');
+      el.mediaInfo.appendChild(warn);
+    }
+    el.r2Warn.hidden = !r2Bad;
+    if (r2Bad) el.r2Warn.textContent = t(m.r2.failed ? 'r2_failed' : 'r2_fallback_warn');
     const p = S.progress;
     if (p && p.streamId === m.streamId) {
       const prog = document.createElement('div');
@@ -6655,8 +6712,20 @@
     el.toolbarToggle.classList.toggle('on', !el.toolbar.hidden);
   });
   el.qrToggle.addEventListener('click', () => {
-    el.qrWrap.hidden = !el.qrWrap.hidden;
-    el.qrToggle.setAttribute('aria-expanded', String(!el.qrWrap.hidden));
+    const open = el.qrWrap.hidden;
+    el.qrWrap.hidden = !open;
+    el.qrSide.hidden = !open;
+    el.connPop.classList.toggle('qr-open', open);
+    el.qrToggle.setAttribute('aria-expanded', String(open));
+    // Room info and the setup/settings buttons ride into the right column
+    // while the QR is open, and back to their usual places when it closes.
+    const headBtns = document.querySelector('.share-head-btns');
+    if (open) {
+      el.qrSideSlot.append(el.shareGate, headBtns);
+    } else {
+      document.querySelector('.share-text').append(el.shareGate);
+      document.querySelector('.share-head').append(headBtns);
+    }
   });
 
   // For the browser console: cowatchDebug() shows the sync numbers.

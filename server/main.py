@@ -38,6 +38,7 @@ from . import align, cleanup, episodes, filepicker, library, netpanel, onboardin
 from .awake import KeepAwake
 from .version import VERSION
 from .positions import PositionStore
+from .skipmarks import SkipMarkStore, series_key
 from .r2 import R2Client, R2Error, validate_r2_values
 from .thumbs import ThumbMaker, ThumbStore
 from .stremio import StremioError
@@ -166,6 +167,7 @@ class Controller:
         self.jumped_to = 0.0  # its film time: a stall is never taken back before it
         self.next_item: Optional[dict] = None  # the next episode of the film playing (find_next)
         self.positions = PositionStore(cfg.data_dir / "positions.json")  # where each film was left
+        self.skipmarks = SkipMarkStore(cfg.data_dir / "skipmarks.json")  # manual intro/outro marks per series
         self.thumbs = ThumbMaker(cfg, ThumbStore(cfg.thumbs_dir))  # pictures over the seek bar (thumbs.py)
 
     # ---- messages -------------------------------------------------------------
@@ -177,8 +179,10 @@ class Controller:
         if not self.ready:
             return None
         public = self.session.public()
+        key = series_key(self.session.source.title, self.session.source.url)
         return {**public, "streamKbps": netpanel.stream_kbps(public, cfg.audio_kbps), "next": self.next_public(),
-                "thumbs": self.thumbs.store.public(public["mediaKey"])}
+                "thumbs": self.thumbs.store.public(public["mediaKey"]),
+                "skip": {"series": key, "marks": self.skipmarks.get(key)}}
 
     # ---- connection panel (netpanel.py) ---------------------------------------------------
     def on_netstat(self, client: Client, msg: dict) -> None:
@@ -1739,13 +1743,17 @@ HLS_FILE = re.compile(r"^(index\.m3u8|init\.mp4|seg_\d{5}\.m4s)$")
 
 
 @app.get("/hls/{stream_id}/{name}", include_in_schema=False)
-async def hls_file(stream_id: str, name: str):
+async def hls_file(stream_id: str, name: str, request: Request):
     if not re.fullmatch(r"[a-f0-9]{12}", stream_id) or not HLS_FILE.match(name):
         raise HTTPException(404)
     path = cfg.hls_dir / stream_id / name
     if name.endswith(".m3u8"):
         session = ctl.session
-        playlist = session.playlist_for(stream_id) if session is not None else None
+        # Only the host at this computer (loopback, local Host, no proxy
+        # headers) gets the local-segment playlist; everyone through
+        # Funnel/Tunnel gets the R2 one, host included on those links.
+        playlist = session.playlist_for(stream_id, local=is_local(request)) \
+            if session is not None else None
         if playlist is not None:
             return Response(playlist, media_type="application/vnd.apple.mpegurl",
                             headers={"Cache-Control": "no-cache"})
@@ -1760,6 +1768,36 @@ async def hls_file(stream_id: str, name: str):
         raise HTTPException(404)
     media_type = "video/mp4" if name.endswith(".mp4") else "video/iso.segment"
     return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
+
+
+class SkipMarkBody(BaseModel):
+    introEnd: Optional[float] = Field(None, ge=0, le=86400)
+    outroStart: Optional[float] = Field(None, ge=0, le=86400)
+
+
+@app.post("/api/skipmarks", include_in_schema=False)
+async def api_skipmarks_set(body: SkipMarkBody, request: Request):
+    """The host marks intro end / outro start for the playing series."""
+    if not is_local(request):
+        raise HTTPException(403, detail="host_only")
+    if ctl.session is None:
+        raise HTTPException(409, detail="no_media")
+    key = series_key(ctl.session.source.title, ctl.session.source.url)
+    marks = ctl.skipmarks.set(key, body.introEnd, body.outroStart)
+    await ctl.broadcast_media()
+    return {"series": key, "marks": marks}
+
+
+@app.delete("/api/skipmarks", include_in_schema=False)
+async def api_skipmarks_delete(request: Request):
+    if not is_local(request):
+        raise HTTPException(403, detail="host_only")
+    if ctl.session is None:
+        raise HTTPException(409, detail="no_media")
+    key = series_key(ctl.session.source.title, ctl.session.source.url)
+    ctl.skipmarks.delete(key)
+    await ctl.broadcast_media()
+    return {"series": key, "marks": None}
 
 
 @app.get("/api/thumbs/{key}/{name}", include_in_schema=False)
@@ -2086,6 +2124,7 @@ class SettingsBody(BaseModel):
     r2SecretAccessKey: Optional[str] = Field(None, max_length=256)  # None keeps the saved one
     r2Prefix: str = Field("cowatch", max_length=128)
     r2MaxMbps: float = Field(16, ge=1, le=200)
+    r2Strict: Literal[CHOICES["r2Strict"]] = "off"
     quality: Literal[CHOICES["quality"]]
     qualityMbps: float = Field(ge=1, le=200)
     bufferWait: Literal[CHOICES["bufferWait"]] = "wait"
@@ -2239,6 +2278,7 @@ async def api_settings(request: Request):
             "mediaDelivery": cfg.media_delivery, "r2AccountId": cfg.r2_account_id,
             "r2Bucket": cfg.r2_bucket, "r2AccessKeyId": cfg.r2_access_key_id,
             "r2Prefix": cfg.r2_prefix, "r2MaxMbps": cfg.r2_max_mbps,
+            "r2Strict": "on" if cfg.r2_strict else "off",
             "addons": "on" if ctl.addons.enabled else "off",
             "tunnel": "on" if cfg.tunnel_enabled else "off",
             "tunnelHostname": cfg.tunnel_hostname, "tunnelProtocol": cfg.tunnel_protocol,
