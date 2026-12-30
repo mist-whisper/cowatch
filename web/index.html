@@ -206,7 +206,7 @@
               <div class="screen-stats" id="screenStats"></div>
             </div>
           </span>
-          <button id="chatBtn" class="icon chat-btn" type="button" data-i18n-title="chat_open">
+          <button id="chatBtn" class="icon chat-btn" type="button" data-i18n-title="chat_open" aria-pressed="false">
             <svg class="line" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12z"/><path d="M8.5 11h7M8.5 14h4"/></svg>
             <span class="badge" id="chatBadge" hidden></span>
           </button>
@@ -247,7 +247,6 @@
     </div>
     <div class="chat-strip" id="chatStrip">
       <ol class="chat-peek" id="chatPeek" aria-live="polite"></ol>
-      <form class="chat-quick" id="chatQuickForm"><input id="chatQuickInput" maxlength="500" autocomplete="off" enterkeyhint="send" data-i18n-placeholder="chat_quick_placeholder"></form>
     </div>
     </div>
     <aside class="chat-dock" id="chatDock"></aside>
@@ -259,7 +258,6 @@
           <button type="button" class="panel-tab" data-panel="pick" data-i18n="panel_pick"></button>
           <button type="button" class="panel-tab" data-panel="subs" data-i18n="panel_subs"></button>
           <button type="button" class="panel-tab" data-panel="members" data-i18n="panel_members"></button>
-          <button type="button" class="panel-tab" data-panel="chat" data-i18n="panel_chat"></button>
         </nav>
         <button type="button" id="panelToggle" class="ghost" data-i18n="panel_collapse"></button>
         <div class="conn-wrap" id="connWrap">
@@ -466,13 +464,6 @@
         <h3 data-i18n="members_pending" id="pendingHead" hidden></h3>
         <div id="pendingList"></div>
         <div id="memberList" class="member-list"></div>
-      </div>
-      <div class="panel-pane" data-pane="chat" hidden>
-        <ol class="chat-log panel-chat-log" id="panelChatLog"></ol>
-        <form class="chat-form panel-chat-form" id="panelChatForm">
-          <input id="panelChatInput" maxlength="500" autocomplete="off" enterkeyhint="send" data-i18n-placeholder="chat_placeholder">
-          <button type="submit" class="primary" data-i18n="chat_send"></button>
-        </form>
       </div>
       </div>
     </section>

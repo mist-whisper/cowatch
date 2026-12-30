@@ -65,7 +65,7 @@
     stageWrap: $('#stageWrap'), miniBack: $('#miniBack'), miniClose: $('#miniClose'), pipBtn: $('#pipBtn'),
     awayMsg: $('#awayMsg'), pipReturn: $('#pipReturn'),
     chatBtn: $('#chatBtn'), chatBadge: $('#chatBadge'), chatBox: $('#chatBox'), chatClose: $('#chatClose'),
-    chatLog: $('#chatLog'), chatForm: $('#chatForm'), chatInput: $('#chatInput'), chatPeek: $('#chatPeek'), chatQuickForm: $('#chatQuickForm'), chatQuickInput: $('#chatQuickInput'), panel: $('#panel'), panelBody: $('#panelBody'), panelToggle: $('#panelToggle'), memberList: $('#memberList'), pendingList: $('#pendingList'), pendingHead: $('#pendingHead'), panelChatLog: $('#panelChatLog'), panelChatForm: $('#panelChatForm'), panelChatInput: $('#panelChatInput'), pwaInstall: $('#pwaInstall'), pwaInstallText: $('#pwaInstallText'), pwaInstallBtn: $('#pwaInstallBtn'), pwaBanner: $('#pwaBanner'), pwaBannerClose: $('#pwaBannerClose'), pwaShare: $('#pwaShare'), moreBtn: $('#moreBtn'), moreDot: $('#moreDot'), controlsMore: $('#controlsMore'), controlsMoreInner: $('#controlsMoreInner'), chatStrip: $('#chatStrip'), browseCard: $('#browseCard'), mediaCard: $('#mediaCard'), subsCard: $('#subsCard'), addonsToggle: $('#addonsToggle'), gateSummary: $('#gateSummary'),
+    chatLog: $('#chatLog'), chatForm: $('#chatForm'), chatInput: $('#chatInput'), chatPeek: $('#chatPeek'), panel: $('#panel'), panelBody: $('#panelBody'), panelToggle: $('#panelToggle'), memberList: $('#memberList'), pendingList: $('#pendingList'), pendingHead: $('#pendingHead'), pwaInstall: $('#pwaInstall'), pwaInstallText: $('#pwaInstallText'), pwaInstallBtn: $('#pwaInstallBtn'), pwaBanner: $('#pwaBanner'), pwaBannerClose: $('#pwaBannerClose'), pwaShare: $('#pwaShare'), moreBtn: $('#moreBtn'), moreDot: $('#moreDot'), controlsMore: $('#controlsMore'), controlsMoreInner: $('#controlsMoreInner'), chatStrip: $('#chatStrip'), browseCard: $('#browseCard'), mediaCard: $('#mediaCard'), subsCard: $('#subsCard'), addonsToggle: $('#addonsToggle'), gateSummary: $('#gateSummary'),
     watch: $('#watch'), chatDock: $('#chatDock'),
     chatName: $('#chatName'), chatTabs: $('#chatTabs'), chatTabChat: $('#chatTabChat'), chatTabAlign: $('#chatTabAlign'),
     alignPane: $('#alignPane'), alignTitle: $('#alignTitle'), alignSlot: $('#alignSlot'), alignSearch: $('#alignSearch'),
@@ -91,7 +91,7 @@
     name: '', uiLang: 'zh', primaryLang: '', secondaryLang: '',
     fontSize: 100, bottom: 8, assFx: true, searchLangs: '', volume: 1, muted: false, color: '', sfx: true,
     micDevice: '', duck: true, peerVolume: {}, micHintShown: false, camDevice: '', showSelf: true, showCams: true,
-    camCorner: 'tr', camsSmall: false, camBox: null, browseCatalog: '', chatDock: true, chatBubbles: true, panelTab: 'pick', panelOpen: true, pwaBannerDismissed: false, eraseWhole: false, screenQuality: 'auto',
+    camCorner: 'tr', camsSmall: false, camBox: null, browseCatalog: '', chatDock: true, panelTab: 'pick', panelOpen: true, pwaBannerDismissed: false, eraseWhole: false, screenQuality: 'auto',
     align: {}, // each subtitle's own timing, by its id: {offset (ms), scale, used}
     picks: {}, // the subtitles I chose for a film, by its key: {primary, secondary (ids), used}
   };
@@ -1221,7 +1221,7 @@
     else if (e.key === 'm') el.muteBtn.click();
     else if (e.key === 'd') setTool(S.penMode && !S.eraser ? null : 'pen');
     else if (e.key === 'e') setTool(S.eraser ? null : 'eraser');
-    else if (e.key === 'c') { e.preventDefault(); setChat(true); } // preventDefault: no "c" in the box
+    else if (e.key === 'c') { e.preventDefault(); setChat(AP.on ? true : !chatOpen()); } // preventDefault: no "c" in the box
     else if (e.key === 'Escape') {
       el.palette.hidden = true; el.micMenu.hidden = true; el.camMenu.hidden = true; el.screenMenu.hidden = true; el.peerPop.hidden = true;
       if (camBig.id) showBig(null);
@@ -4863,7 +4863,7 @@
   }
   function setChatHistory (messages) {
     CHAT.messages = Array.isArray(messages) ? messages.slice(-CHAT_KEEP) : [];
-    el.chatLog.replaceChildren(...CHAT.messages.map(chatLine)); el.panelChatLog.replaceChildren(...CHAT.messages.map(chatLine));
+    el.chatLog.replaceChildren(...CHAT.messages.map(chatLine));
     el.chatLog.scrollTop = el.chatLog.scrollHeight;
   }
   const chatDocked = () => el.chatBox.parentNode === el.chatDock;
@@ -4897,7 +4897,11 @@
       el.chatPeek.replaceChildren();
       el.chatLog.scrollTop = el.chatLog.scrollHeight;
     }
-    el.chatBtn.classList.toggle('on', prefs.chatBubbles !== false); el.chatQuickForm.hidden = prefs.chatBubbles === false; el.stage.classList.toggle('chat-bubbles-off', prefs.chatBubbles === false);
+    // The control-bar chat button is the right-hand column's switch (and its way back
+    // after the column's own close button): lit while open, badge while unread.
+    el.chatBtn.classList.toggle('on', open);
+    el.chatBtn.setAttribute('aria-pressed', String(open));
+    el.chatBtn.title = t(open ? 'chat_close' : 'chat_open');
     el.chatBadge.hidden = !CHAT.unread;
     el.chatBadge.textContent = CHAT.unread > 99 ? '99+' : String(CHAT.unread);
     el.stage.classList.toggle('chat-unread', CHAT.unread > 0); // the dot while the controls are hidden
@@ -4911,19 +4915,13 @@
     log.appendChild(chatLine(msg));
     while (log.children.length > CHAT.messages.length) log.firstChild.remove();
     const own = msg.from === S.clientId;
-    el.panelChatLog.appendChild(chatLine(msg));
-    while (el.panelChatLog.children.length > CHAT.messages.length) el.panelChatLog.firstChild.remove();
-    el.panelChatLog.scrollTop = el.panelChatLog.scrollHeight;
     if (atEnd || own) log.scrollTop = log.scrollHeight;
-    if (prefs.chatBubbles !== false) {
-      const node = chatLine(msg);
-      el.chatPeek.appendChild(node);
-      while (el.chatPeek.children.length > CHAT_PEEK_MAX) el.chatPeek.firstChild.remove();
-      setTimeout(() => { node.classList.add('gone'); setTimeout(() => node.remove(), 400); }, CHAT_PEEK_MS);
-      if (!own && !chatSeen()) { CHAT.unread += 1; renderChat(); }
-      return;
-    }
     if (own || chatSeen()) return;
+    // Closed or out of sight: the message peeks below the stage and counts on the switch.
+    const node = chatLine(msg);
+    el.chatPeek.appendChild(node);
+    while (el.chatPeek.children.length > CHAT_PEEK_MAX) el.chatPeek.firstChild.remove();
+    setTimeout(() => { node.classList.add('gone'); setTimeout(() => node.remove(), 400); }, CHAT_PEEK_MS);
     CHAT.unread += 1;
     renderChat();
   }
@@ -4939,23 +4937,7 @@
       el.chatInput.blur(); // the keys are the player's again
     }
   }
-  el.chatBtn.addEventListener('click', () => {
-    if (AP.on) { setChat(true); return; }
-    prefs.chatBubbles = prefs.chatBubbles === false; savePrefs();
-    if (prefs.chatBubbles) { CHAT.unread = 0; el.chatPeek.replaceChildren(); }
-    renderChat();
-  });
-  el.chatQuickForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const text = el.chatQuickInput.value.trim();
-    if (!text) return;
-    if (!S.connected) { toast(t('chat_offline'), 'error'); return; }
-    send({ type: 'chat', text });
-    el.chatQuickInput.value = '';
-    el.chatQuickInput.blur(); // back to watching
-  });
-  el.chatQuickInput.addEventListener('focus', () => document.body.classList.add('kb-open'));
-  el.chatQuickInput.addEventListener('blur', () => document.body.classList.remove('kb-open'));
+  el.chatBtn.addEventListener('click', () => setChat(AP.on ? true : !chatOpen()));
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', () => {
       const kb = window.innerHeight - window.visualViewport.height;
@@ -4967,14 +4949,6 @@
     if (e.key !== 'Escape') return;
     e.preventDefault();
     if (chatDocked()) el.chatInput.blur(); else setChat(false); // the column stays, the panel goes
-  });
-  el.panelChatForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const text = el.panelChatInput.value.trim();
-    if (!text) return;
-    if (!S.connected) { toast(t('chat_offline'), 'error'); return; }
-    send({ type: 'chat', text });
-    el.panelChatInput.value = '';
   });
   el.chatForm.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -4995,7 +4969,8 @@
 
   // ---------------------------------------------------------------- unified panel + settings groups
   // The old bottom cards live in one panel under the stage: pick / subtitles /
-  // share / people. Sections keep their ids, so every existing binding works.
+  // people. Chat lives only in the right-hand column; the connection button at
+  // the end of the tab row is a separate overlay and never touches tab state.
   function showPanel (name) {
     if (!document.querySelector(`.panel-pane[data-pane="${name}"]`)) name = 'pick';
     prefs.panelTab = name; savePrefs();
@@ -5006,7 +4981,15 @@
     el.connPop.hidden = !open;
     el.connBtn.setAttribute('aria-expanded', String(open));
     el.connBtn.classList.toggle('on', open);
-    if (open) renderAudienceShare();
+    // Occlusion recycle: while the popover is up, what it covers steps aside
+    // (peek bubbles, the unread dot, the panel body under it) instead of the
+    // layout being pushed around; closing restores everything as it was.
+    document.body.classList.toggle('conn-open', open);
+    el.panelBody.inert = open;
+    if (open) {
+      if (document.activeElement === el.chatInput) el.chatInput.blur();
+      renderAudienceShare();
+    }
   }
   function initPanel () {
     const pane = (n) => document.querySelector(`.panel-pane[data-pane="${n}"]`);
@@ -5018,7 +5001,10 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !el.connPop.hidden) setConnOpen(false);
     });
-    document.querySelectorAll('.panel-tab').forEach((b) =>
+    // Only real tabs switch panes. The connection button shares the tab look
+    // but has no data-panel; binding it here reset the panel to pick (the bug
+    // where opening connection jumped the left side back to the pick tab).
+    document.querySelectorAll('.panel-tab[data-panel]').forEach((b) =>
       b.addEventListener('click', () => { showPanel(b.dataset.panel); setPanelOpen(true); }));
     el.panelToggle.addEventListener('click', () => setPanelOpen(el.panelBody.hidden));
     showPanel(prefs.panelTab || 'pick');
