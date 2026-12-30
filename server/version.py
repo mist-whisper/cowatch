@@ -9,4 +9,4 @@ Chinese build on upstream 0.4.1; a fork-only fix would be 0.4.1-zh.2, and syncin
 0.4.2 would start again at 0.4.2-zh.1. Preview builds on the preview branch add
 -preview.M after the zh.N suffix and are published as GitHub prereleases."""
 
-VERSION = "0.4.1-zh.20-preview.6"
+VERSION = "0.4.1-zh.20-preview.7"

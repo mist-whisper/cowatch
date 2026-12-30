@@ -311,12 +311,14 @@
       case 'pong': onPong(msg); break;
       case 'kicked': onKicked(); break;
       case 'gate': { const fresh = (msg.waiting || []).filter((w) => !S.gateWaiting.some((o) => o.viewer === w.viewer)); S.gateWaiting = msg.waiting || []; renderGateAsks(); if (amTrusted()) fresh.forEach((w) => notifyRoom(t('app_title'), t('gate_ask', { name: w.name }))); break; }
+      case 'pause_request': toast(t('pause_request_notice', { name: msg.name })); notifyRoom(t('app_title'), t('pause_request_notice', { name: msg.name })); break;
       case 'joined_notice': if (S.isHost) { toast(t('joined_notice', { name: msg.name })); notifyRoom(t('app_title'), t('joined_notice', { name: msg.name })); } break;
       case 'force_av': onForceAv(msg); break;
       case 'repair': onRepair(); break;
       case 'state': {
         lumaWatch.stateAt = performance.now();
         const wasRunning = roomRunning();
+        if (S.room && msg.permMode && S.room.permMode && msg.permMode !== S.room.permMode) toast(t(msg.permMode === 'managed' ? 'perm_mode_managed' : 'perm_mode_equal'));
         S.room = msg;
         // What the server holds is the truth: after 20 s it lets the room go on without me (and
         // takes no stall from me for a while), and my old "waiting" must not decide the next report.
@@ -328,6 +330,10 @@
         break;
       }
       case 'members':
+        if (msg.permMode && S.room && S.room.permMode && msg.permMode !== S.room.permMode) {
+          toast(t(msg.permMode === 'managed' ? 'perm_mode_managed' : 'perm_mode_equal'));
+          S.room = { ...S.room, permMode: msg.permMode }; renderControls();
+        }
         S.members = msg.members || []; for (const m of S.members) if (m.net) netSpeed.set(m.id, m.net);
         onMembers(); renderMembers(); renderMemberPanel(); renderCenter(); renderScreen();
         if (!el.joinOverlay.hidden) renderLook();
@@ -986,12 +992,22 @@
   });
 
   // ---------------------------------------------------------------- commands
+  function canControl () {
+    const me = memberById(S.clientId) || {};
+    return S.isHost || !!me.cohost || !S.room || S.room.permMode !== 'managed';
+  }
   function togglePlay () {
     if (!S.media) return;
+    if (!canControl()) {
+      if (S.room.playing) { send({ type: 'pause_request' }); toast(t('pause_request_sent')); }
+      else toast(t('perm_readonly'));
+      return;
+    }
     send({ type: S.room.playing ? 'pause' : 'play' });
   }
   function seekTo (target) {
     if (!S.media) return;
+    if (!canControl()) { toast(t('perm_readonly')); return; }
     send({ type: 'seek', position: Math.max(0, Math.min(target, S.media.duration)) });
   }
   el.playBtn.addEventListener('click', togglePlay);
@@ -3414,7 +3430,7 @@
     cardButtons(card, [[t('next_later'), 'ghost', later], [t('next_play'), 'primary', openNext]]);
   }
   // NEXT_EPISODE=auto: the server counts down at the end of an episode and opens the next one;
-  // everyone sees it and may stop it. The seconds change in place, so that a press is never lost.
+  // everyone sees it; only the host/co-hosts may stop it. The seconds change in place, so that a press is never lost.
   const SOON = { ask: null, timer: null };
   const soonText = () => t('next_soon', { label: SOON.ask.label, s: Math.max(1, Math.ceil((SOON.ask.until - performance.now()) / 1000)) });
   function onNextSoon (msg) {
@@ -3434,10 +3450,10 @@
     if (!ask || !S.media || S.media.mediaKey !== ask.mediaKey) return false;
     const card = shareCard(soonText());
     card.dataset.soon = '1';
-    const buttons = [[t('next_stop'), 'ghost', () => {
+    const buttons = S.canChangeMedia ? [[t('next_stop'), 'ghost', () => {
       NEXT.dismissed = ask.mediaKey; NEXT.offeredFor = null;
       send({ type: 'next_stop', mediaKey: ask.mediaKey });
-    }]];
+    }]] : [];
     if (canOpenNext()) buttons.push([t('next_now'), 'primary', openNext]);
     cardButtons(card, buttons);
     return true;
@@ -3826,7 +3842,7 @@
     setRadio('nextEpisode', pick('nextEpisode', cur.nextEpisode));
     setRadio('autoSubs', pick('autoSubs', cur.autoSubs));
     SH.dirs = [...pick('libraryDirs', cur.libraryDirs)];
-    setRadio('mediaControl', pick('mediaControl', cur.mediaControl));
+    setRadio('permissionMode', pick('permissionMode', cur.permissionMode));
     el.osApiKey.value = pick('osApiKey', cur.osApiKey);
     el.osUsername.value = pick('osUsername', cur.osUsername);
     el.osPassword.value = '';
@@ -4013,7 +4029,7 @@
       quality: radio('quality'), qualityMbps: Number(el.qualityMbps.value) || 8,
       bufferWait: radio('bufferWait') || 'wait', dropWait: radio('dropWait') || 'go',
       nextEpisode: radio('nextEpisode') || 'ask', autoSubs: radio('autoSubs') || 'off',
-      libraryDirs: SH.dirs, mediaControl: radio('mediaControl'), port: Number(el.port.value) || 0,
+      libraryDirs: SH.dirs, mediaControl: 'trusted', permissionMode: radio('permissionMode') || 'auto', port: Number(el.port.value) || 0,
       torrentUploadLimit: Math.max(0, Number(el.torrentUploadLimit.value) || 0), iceServers: el.iceServers.value,
       osApiKey: el.osApiKey.value.trim(), osUsername: el.osUsername.value.trim(), addons: el.addonsToggle.checked ? 'on' : 'off',
       tunnel: el.tunnelEnabled.checked ? 'on' : 'off', tunnelHostname: el.tunnelHostname.value.trim(),
@@ -6156,8 +6172,13 @@
     el.playBtn.classList.toggle('playing', !!S.room.playing);
     el.muteBtn.classList.toggle('muted', video.muted);
     const lockedOut = !!(S.room && S.room.locked) && !amExempt();
-    const disabled = !S.media || lockedOut;
-    for (const node of [el.playBtn, el.backBtn, el.fwdBtn, el.seekBar]) node.disabled = disabled;
+    const managedViewer = !canControl();
+    el.playBtn.disabled = !S.media || lockedOut;
+    el.playBtn.title = managedViewer ? t(S.room.playing ? 'pause_request' : 'perm_readonly') : t('play');
+    for (const node of [el.backBtn, el.fwdBtn, el.seekBar]) {
+      node.disabled = !S.media || lockedOut || managedViewer;
+      node.title = managedViewer ? t('perm_readonly') : '';
+    }
     el.lockBtn.hidden = !S.isHost;
     el.lockBtn.classList.toggle('locked', !!(S.room && S.room.locked));
     el.lockBtn.title = t(S.room && S.room.locked ? 'playback_unlock' : 'playback_lock');

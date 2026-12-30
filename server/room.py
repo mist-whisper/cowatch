@@ -138,6 +138,7 @@ class Room:
         self.empty: Optional[tuple[float, float]] = None  # (monotonic, film seconds) when the last viewer left
         self.seq = 0
         self.playback_locked = False  # the host locked the controls: exempt hands only
+        self.permission_mode = "auto"  # auto: equal up to 2 joined, managed from 3; or equal/managed
         self.mute_all = False  # room-wide mute: a switch, not a per-person state, so it
         # holds with nobody else in the room and catches whoever joins next
 
@@ -259,6 +260,18 @@ class Room:
     def is_trusted(self, client: Client) -> bool:
         return client.host or self.is_cohost(client.viewer)
 
+    def joined_count(self) -> int:
+        return sum(1 for c in self.clients.values() if c.joined)
+
+    def effective_permission_mode(self) -> str:
+        if self.permission_mode in ("equal", "managed"):
+            return self.permission_mode
+        return "managed" if self.joined_count() >= 3 else "equal"
+
+    def can_control(self, client: Client) -> bool:
+        """Play/pause/seek: the host and co-hosts always; plain viewers only in equal mode."""
+        return self.is_trusted(client) or self.effective_permission_mode() == "equal"
+
     def is_exempt(self, client: Client) -> bool:
         """Exempt from mute-all and the playback lock: the host always, a co-host
         unless the host took the exemption away (approval rights stay)."""
@@ -302,6 +315,7 @@ class Room:
             "waiting": self.waiting(),
             "pausedBy": None if self.playing else self.paused_by,
             "locked": self.playback_locked,
+            "permMode": self.effective_permission_mode(),
             "muteAll": self.mute_all,
             "awaited": list(self.held.values()),
             "seq": self.seq,
@@ -310,6 +324,7 @@ class Room:
     def members_msg(self) -> dict:
         return {
             "type": "members",
+            "permMode": self.effective_permission_mode(),
             "members": [
                 {"id": c.id, "name": c.name, "color": c.color, "buffering": c.buffering,
                  "joined": c.joined, "mic": c.mic, "cam": c.cam, "animal": c.animal,

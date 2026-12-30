@@ -359,14 +359,11 @@ def test_screen_share_without_anyone_to_ask():
 
 
 def test_media_control_trusted_keeps_the_film_to_the_host(monkeypatch):
-    import dataclasses
-    import server.main as main
+    # Opening/closing is host/co-host only by default now; the old
+    # MEDIA_CONTROL=everyone no longer opens it to plain viewers.
     guest = {"cookie": f"cw_key={KEY}; cw_viewer=guest-browser", "x-forwarded-for": "100.64.0.7"}
     me = {"cookie": f"cw_key={KEY}; cw_viewer=host-browser"}
     with TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 5)) as client:
-        assert client.get("/api/status", headers=guest).json()["canChangeMedia"] is True
-        assert client.post("/api/media/close", headers=guest).status_code == 200  # everyone, by default
-        monkeypatch.setattr(main, "cfg", dataclasses.replace(main.cfg, media_control="trusted"))
         assert client.get("/api/status", headers=guest).json()["canChangeMedia"] is False
         for path, body in (("/api/media/close", None), ("/api/torrent/add", {"magnet": "magnet:?xt=x"}),
                            ("/api/media/open", {"stream": "nope"})):

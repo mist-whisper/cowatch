@@ -144,6 +144,7 @@ class Controller:
         self.room = Room()
         self.gate = Gate(cfg.data_dir, cfg.access_key)
         self.room.cohosts = self.gate.cohosts  # one set: the gate persists it (gate.json)
+        self.room.permission_mode = cfg.permission_mode
         self.room.cohost_exempt = self.gate.cohost_exempt  # likewise the exemptions
         self.helper = TorrentHelper(cfg.helper_url)
         self.store = SubtitleStore(cfg.subs_dir)
@@ -791,13 +792,20 @@ class Controller:
                         self.room.seek(stalled_at)
                 await self.broadcast_state()
                 await self.room.broadcast(self.room.members_msg())
-        elif kind == "next_stop" and client.joined:  # "Stop" on the countdown, "Not now" on the card before it
+        elif kind == "pause_request" and client.joined and not self.room.can_control(client):
+            # Managed mode: a plain viewer asks, the host/co-hosts decide. Lightweight
+            # notice only; the film does not pause by itself.
+            for target in self.room.approvers(exclude=client):
+                self._relay_to(target, {"type": "pause_request", "name": client.name})
+        elif kind == "next_stop" and client.joined and self.room.is_trusted(client):  # host/co-hosts only
             if msg.get("mediaKey") == self.film_key():
                 self.auto_off, self.auto_run = self.film_key(), 0
                 await self.stop_auto_next()
         elif kind in ("play", "pause", "seek") and self.ready:
             if self.room.playback_locked and not self.room.is_exempt(client):
-                return  # the host locked the controls
+                return  # the host locked the controls (this wins over the permission mode)
+            if not self.room.can_control(client):
+                return  # managed room: plain viewers neither pause nor seek
             self.auto_run = 0
             await self.stop_auto_next()
             if kind == "play":
@@ -1790,10 +1798,11 @@ def is_exempt(request: HTTPConnection) -> bool:
 
 
 def can_change_media(request: HTTPConnection) -> bool:
-    """Opening and closing films: everyone by default, MEDIA_CONTROL=trusted keeps it to the trusted."""
+    """Opening, closing and changing films: the host and co-hosts only. The old
+    MEDIA_CONTROL=everyone no longer opens this to plain viewers."""
     if ctl.room.playback_locked and not is_exempt(request):
         return False
-    return cfg.media_control != "trusted" or is_trusted(request)
+    return is_trusted(request)
 
 
 def require_media_control(request: HTTPConnection) -> None:
@@ -2375,7 +2384,8 @@ class SettingsBody(BaseModel):
     nextEpisode: Literal[CHOICES["nextEpisode"]] = "ask"
     autoSubs: Literal[CHOICES["autoSubs"]] = "off"
     libraryDirs: list[str] = Field(max_length=50)
-    mediaControl: Literal[CHOICES["mediaControl"]]
+    mediaControl: Literal[CHOICES["mediaControl"]] = "trusted"  # legacy, ignored
+    permissionMode: Literal[CHOICES["permissionMode"]] = "auto"
     port: int = Field(ge=1024, le=65535)
     torrentUploadLimit: int = Field(ge=0, le=1_000_000)
     iceServers: str = Field(max_length=2000)
@@ -2518,6 +2528,7 @@ async def api_settings(request: Request):
             "bufferWait": cfg.buffer_wait, "dropWait": cfg.drop_wait, "nextEpisode": cfg.next_episode,
             "autoSubs": cfg.auto_subs,
             "libraryDirs": [str(d) for d in cfg.library_dirs], "mediaControl": cfg.media_control,
+            "permissionMode": cfg.permission_mode,
             "port": cfg.port, "torrentUploadLimit": cfg.torrent_upload_limit, "iceServers": cfg.ice_servers,
             "osApiKey": cfg.os_api_key, "osUsername": cfg.os_username,
             "aiProvider": cfg.ai_provider, "aiProtocol": cfg.ai_protocol, "aiBaseUrl": cfg.ai_base_url,

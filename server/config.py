@@ -113,7 +113,8 @@ CHOICES = {
     "dropWait": ("go", "wait"),
     "nextEpisode": ("ask", "auto"),
     "autoSubs": ("off", "find", "translate"),
-    "mediaControl": ("everyone", "trusted"),
+    "mediaControl": ("everyone", "trusted"),  # legacy: opening/closing is trusted-only now
+    "permissionMode": ("auto", "equal", "managed"),
     "aiProvider": tuple(AI_PRESETS),
     "aiProtocol": ("", "openai", "anthropic", *MT_PROTOCOLS),  # "": the provider's own
     "aiTranslate": ("trusted", "everyone"),
@@ -148,7 +149,8 @@ DEFAULTS = {
     "autoSubs": "off",
     "nextEpisode": "ask",  # the end of an episode · ask: a card offers the next one · auto: it opens after a countdown
     "libraryDirs": [],
-    "mediaControl": "everyone",
+    "mediaControl": "trusted",
+    "permissionMode": "auto",  # auto: equal up to 2 joined, managed from 3
     "port": 8000,
     "torrentUploadLimit": 64,
     "iceServers": "",
@@ -187,6 +189,7 @@ ENV_NAMES = {
     "autoSubs": ("AUTO_SUBS",),
     "libraryDirs": ("LIBRARY_DIRS",),
     "mediaControl": ("MEDIA_CONTROL",),
+    "permissionMode": ("PERMISSION_MODE",),
     "port": ("PORT",),
     "torrentUploadLimit": ("TORRENT_UPLOAD_LIMIT",),
     "iceServers": ("ICE_SERVERS",),
@@ -277,6 +280,7 @@ def saved_env(saved: dict) -> dict[str, str]:
         "AUTO_SUBS": saved["autoSubs"],
         "LIBRARY_DIRS": ";".join(saved["libraryDirs"]),
         "MEDIA_CONTROL": saved["mediaControl"],
+        "PERMISSION_MODE": saved["permissionMode"],
         "PORT": str(int(saved["port"])),
         "TORRENT_UPLOAD_LIMIT": str(int(saved["torrentUploadLimit"])),
         "ICE_SERVERS": saved["iceServers"],
@@ -361,7 +365,8 @@ class Settings:
     next_episode: str  # "ask": a card offers the next episode; "auto": it opens by itself after a countdown
     auto_subs: str  # "off", "find": the sources are tried in order for the room's languages, "translate": at last translated
     library_dirs: tuple[Path, ...]
-    media_control: str  # "everyone" changes the film; "trusted" = only the host and co-hosts
+    media_control: str  # legacy, kept for old settings; film changes are trusted-only
+    permission_mode: str  # auto | equal | managed (play/pause/seek for plain viewers)
     # add-ons
     addons_enabled: bool
     addons_builtin: bool  # Cinemeta and Public Domain Movies; 0 = only the ones added by hand
@@ -555,7 +560,9 @@ def get_settings() -> Settings:
         next_episode="auto" if _str(v, "NEXT_EPISODE").lower() == "auto" else "ask",
         auto_subs=_str(v, "AUTO_SUBS").lower() if _str(v, "AUTO_SUBS").lower() in CHOICES["autoSubs"] else "off",
         library_dirs=_paths(v, "LIBRARY_DIRS"),
-        media_control="trusted" if _str(v, "MEDIA_CONTROL").lower() == "trusted" else "everyone",
+        media_control="trusted",  # MEDIA_CONTROL=everyone no longer opens film changes
+        permission_mode=_str(v, "PERMISSION_MODE", "auto").lower()
+        if _str(v, "PERMISSION_MODE", "auto").lower() in CHOICES["permissionMode"] else "auto",
         addons_enabled=_int(v, "ADDONS_ENABLED", 0) != 0,
         addons_builtin=_int(v, "ADDONS_BUILTIN", 1) != 0,
         addons_stremio=_int(v, "ADDONS_STREMIO", 0) != 0,

@@ -304,7 +304,7 @@ def test_the_sound_track_is_chosen_by_those_who_may_change_the_film():
     from server.main import app
 
     with TestClient(app, cookies={"cw_key": "test-key"}) as client:
-        assert client.post("/api/media/audio", json={"index": 1}).status_code == 400  # no film open
+        assert client.post("/api/media/audio", json={"index": 1}).status_code == 403  # viewers cannot change the film
         assert client.post("/api/media/audio", json={"index": -1}).status_code == 422
 
 

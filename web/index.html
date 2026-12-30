@@ -666,12 +666,14 @@
         </div>
       </fieldset>
 
-      <fieldset data-key="mediaControl" data-setgroup="room">
-        <legend data-i18n="set_media_control"></legend>
-        <label class="choice"><input type="radio" name="mediaControl" value="everyone">
-          <span><b data-i18n="media_everyone"></b></span></label>
-        <label class="choice"><input type="radio" name="mediaControl" value="trusted">
-          <span><b data-i18n="media_trusted"></b><small data-i18n="media_trusted_hint"></small></span></label>
+      <fieldset data-key="permissionMode" data-setgroup="room">
+        <legend data-i18n="set_permission_mode"></legend>
+        <label class="choice"><input type="radio" name="permissionMode" value="auto">
+          <span><b data-i18n="perm_auto"></b><small data-i18n="perm_auto_hint"></small></span></label>
+        <label class="choice"><input type="radio" name="permissionMode" value="equal">
+          <span><b data-i18n="perm_equal"></b><small data-i18n="perm_equal_hint"></small></span></label>
+        <label class="choice"><input type="radio" name="permissionMode" value="managed">
+          <span><b data-i18n="perm_managed"></b><small data-i18n="perm_managed_hint"></small></span></label>
       </fieldset>
 
       <fieldset data-setgroup="subsai">

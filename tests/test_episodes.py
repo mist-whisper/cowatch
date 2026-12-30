@@ -187,21 +187,19 @@ def test_who_may_open_the_next_episode(monkeypatch):
         monkeypatch.setattr(main.ctl, "next_item", None)
         assert post(host).status_code == 404
         monkeypatch.setattr(main.ctl, "next_item", {"kind": "local", "label": "Part 2", "sure": False, "path": "y.mkv"})
-        assert post(friend).json()["detail"] == "local_files_host_only"
+        assert post(friend).json()["detail"] == "media_trusted_only"  # viewers cannot open the next episode
         assert post(host, {"after": "an-older-film"}).json()["detail"] == "next_moved"
         assert post(host).status_code == 202
         monkeypatch.setattr(main.ctl, "next_item", {"kind": "library", "label": "S01E02", "path": "y.mkv"})
-        assert post(friend).json()["detail"] == "library_not_allowed"
+        assert post(friend).json()["detail"] == "media_trusted_only"
         main.ctl.room.cohosts.add("next-friend")
         try:
             assert post(friend).status_code == 202  # a co-host may
         finally:
             main.ctl.room.cohosts.discard("next-friend")
         monkeypatch.setattr(main.ctl, "next_item", {"kind": "torrent", "label": "S01E05", "torrent": {}})
-        assert post(friend).status_code == 202  # a torrent: whoever may change the film
-        monkeypatch.setattr(main, "cfg", dataclasses.replace(main.cfg, media_control="trusted"))
-        assert post(friend).json()["detail"] == "media_trusted_only"
-    assert opened == ["local", "library", "torrent"]
+        assert post(friend).json()["detail"] == "media_trusted_only"  # a torrent next is host/co-host only too
+    assert opened == ["local", "library"]
 
 
 def test_with_the_next_one_by_itself_the_button_starts_it_too(monkeypatch):
@@ -298,11 +296,13 @@ def test_the_next_episode_opens_and_starts_by_itself_when_that_is_chosen(monkeyp
         assert ctl.film_key() == "e2" and ctl.room.playing
         assert friend.heard("next_soon")[-1] == {"type": "next_soon", "in": 0}
 
-        # Anyone may stop it, and then this film's end stays an end; the wrong film's stop is nothing.
+        # Only the host/co-hosts may stop it; the wrong film's stop is nothing.
         await end()
         await ctl.handle(masha, {"type": "next_stop", "mediaKey": "e1"})
         assert ctl.auto_counting
-        await ctl.handle(masha, {"type": "next_stop", "mediaKey": "e2"})
+        await ctl.handle(masha, {"type": "next_stop", "mediaKey": "e2"})  # a viewer cannot stop it
+        assert ctl.auto_counting
+        await ctl.handle(erkin, {"type": "next_stop", "mediaKey": "e2"})
         await settle()
         assert ctl.film_key() == "e2" and not ctl.auto_counting
         await end()

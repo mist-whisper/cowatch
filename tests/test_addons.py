@@ -156,7 +156,7 @@ def test_only_the_host_changes_the_list(monkeypatch, tmp_path):
         assert client.request("DELETE", "/api/addons", params={"url": META}).status_code == 403
         assert client.get("/api/addons/catalog", params={"addon": "test.meta", "type": "movie", "id": "top",
                                                          "search": "the kid", "skip": 20}).json()["metas"][0]["name"] == "The Kid"
-        assert client.post("/api/media/open", json={"stream": "made-up"}).status_code == 404
+        assert client.post("/api/media/open", json={"stream": "made-up"}).status_code == 403  # viewers cannot open films
     with TestClient(app, base_url="http://localhost:8000", cookies={"cw_key": KEY}, client=("127.0.0.1", 5)) as host:
         assert host.post("/api/addons", json={"url": STREAMS}).json()["name"] == "Streams"
         assert host.get("/api/addons").json()["canEdit"] is True
