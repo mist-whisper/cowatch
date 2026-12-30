@@ -50,19 +50,22 @@ DOWNLOAD_TIMEOUT_S = 60  # per read; a 98 MB installer on a slow link takes its 
 TRANSPORT: Optional[httpx.AsyncBaseTransport] = None  # tests: an httpx transport in place of GitHub
 
 # The fork's -zh.N counts in full. A plain upstream release (no suffix) sorts as zh.0 of its
-# base, so 0.4.2 prompts 0.4.1-zh.14 and 0.4.1-zh.1 prompts a plain 0.4.1.
-_SEMVER = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-zh\.(\d+))?")
+# base, so 0.4.2 prompts 0.4.1-zh.14 and 0.4.1-zh.1 prompts a plain 0.4.1. A preview build
+# (-zh.N-preview.M) sorts before the final -zh.N of the same number.
+_SEMVER = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:-zh\.(\d+)(?:-preview\.(\d+))?)?")
 _DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
 
 
-def parse(tag: object) -> Optional[tuple[int, int, int, int]]:
-    """"v0.4.1-zh.15" -> (0, 4, 1, 15); "v0.10.0" -> (0, 10, 0, 0). Anything else -> None."""
+def parse(tag: object) -> Optional[tuple[int, int, int, int, int, int]]:
+    """"v0.4.1-zh.15" -> (0, 4, 1, 15, 1, 0); a preview build gets channel 0 and its preview
+    number. Anything else -> None."""
     if not isinstance(tag, str):
         return None
     m = _SEMVER.fullmatch(tag.strip())
     if not m:
         return None
-    return (int(m[1]), int(m[2]), int(m[3]), int(m[4] or 0))
+    preview = int(m[5]) if m[5] else 0
+    return (int(m[1]), int(m[2]), int(m[3]), int(m[4] or 0), 0 if preview else 1, preview)
 
 
 def version_text(tag: object) -> Optional[str]:
@@ -71,7 +74,10 @@ def version_text(tag: object) -> Optional[str]:
     if parsed is None:
         return None
     base = "%d.%d.%d" % parsed[:3]
-    return f"{base}-zh.{parsed[3]}" if parsed[3] else base
+    if not parsed[3]:
+        return base
+    text = f"{base}-zh.{parsed[3]}"
+    return f"{text}-preview.{parsed[5]}" if parsed[5] else text
 
 
 def is_newer(tag: object, current: str = VERSION) -> bool:

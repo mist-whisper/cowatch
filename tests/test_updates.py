@@ -36,7 +36,7 @@ def release(tag, **extra):
 
 
 def test_versions_compare_as_numbers():
-    assert updates.parse("v0.10.0") == (0, 10, 0, 0)
+    assert updates.parse("v0.10.0") == (0, 10, 0, 0, 1, 0)
     assert updates.is_newer("v0.10.0", "0.9.1")
     assert updates.is_newer("0.2.1", "0.2.0")
     assert updates.is_newer("v1.0.0", "0.99.99")
@@ -45,8 +45,13 @@ def test_versions_compare_as_numbers():
     for bad in ("v0.3.0-beta.1", "0.3", "latest", None, 3, "v0.3."):
         assert not updates.is_newer(bad, "0.2.0"), bad
     # this fork's -zh.N suffix counts in full: a fork-only build prompts too
-    assert updates.parse("v0.4.1-zh.1") == (0, 4, 1, 1)
+    assert updates.parse("v0.4.1-zh.1") == (0, 4, 1, 1, 1, 0)
     assert updates.version_text("v0.4.1-zh.15") == "0.4.1-zh.15"
+    assert updates.parse("v0.4.1-zh.20-preview.1") == (0, 4, 1, 20, 0, 1)
+    assert updates.version_text("v0.4.1-zh.20-preview.1") == "0.4.1-zh.20-preview.1"
+    assert updates.is_newer("v0.4.1-zh.20-preview.2", "0.4.1-zh.20-preview.1")
+    assert updates.is_newer("v0.4.1-zh.20", "0.4.1-zh.20-preview.9")
+    assert not updates.is_newer("v0.4.1-zh.20-preview.1", "0.4.1-zh.20")
     assert updates.is_newer("v0.4.2-zh.1", "0.4.1-zh.1")
     assert updates.is_newer("v0.4.1-zh.15", "0.4.1-zh.14")
     assert not updates.is_newer("v0.4.1-zh.14", "0.4.1-zh.15")
@@ -55,7 +60,7 @@ def test_versions_compare_as_numbers():
 
 
 def test_the_version_has_one_source():
-    assert re.fullmatch(r"\d+\.\d+\.\d+(?:-zh\.\d+)?", VERSION)
+    assert re.fullmatch(r"\d+\.\d+\.\d+(?:-zh\.\d+(?:-preview\.\d+)?)?", VERSION)
     script = (ROOT / "tools" / "build_windows.ps1").read_text(encoding="utf-8")
     assert "server\\version.py" in script
     assert not re.search(r'\$Version = "\d', script)

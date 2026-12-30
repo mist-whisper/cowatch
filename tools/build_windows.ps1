@@ -28,8 +28,8 @@ $root = Split-Path $PSScriptRoot -Parent
 # The app shows its version and compares it with GitHub's latest release (server/updates.py): an
 # installer named 0.3.0 with 0.2.0 inside would keep telling its host that 0.3.0 is out.
 $versionFile = Join-Path $root "server\version.py"
-$m = [regex]::Match([IO.File]::ReadAllText($versionFile), '(?m)^VERSION\s*=\s*"(\d+\.\d+\.\d+(?:-zh\.\d+)?)"')
-if (-not $m.Success) { throw "no VERSION = ""x.y.z"" (or ""x.y.z-zh.N"") line in $versionFile" }
+$m = [regex]::Match([IO.File]::ReadAllText($versionFile), '(?m)^VERSION\s*=\s*"(\d+\.\d+\.\d+(?:-zh\.\d+(?:-preview\.\d+)?)?)"')
+if (-not $m.Success) { throw "no VERSION = ""x.y.z"" (or ""x.y.z-zh.N[-preview.M]"") line in $versionFile" }
 $ownVersion = $m.Groups[1].Value
 if (-not $Version) { $Version = $ownVersion }
 $Version = $Version.TrimStart("v")
@@ -125,7 +125,7 @@ $iscc = @(
 if (-not $iscc) { throw "Inno Setup 6 not found (winget install JRSoftware.InnoSetup)" }
 # Windows file properties want a numeric four-part version: 0.4.1-zh.11 -> 0.4.1.11,
 # a plain upstream 0.4.2 -> 0.4.2.0. The displayed AppVersion keeps the full string.
-$vm = [regex]::Match($Version, '^(\d+)\.(\d+)\.(\d+)(?:-zh\.(\d+))?$')
+$vm = [regex]::Match($Version, '^(\d+)\.(\d+)\.(\d+)(?:-zh\.(\d+)(?:-preview\.\d+)?)?$')
 if (-not $vm.Success) { throw "cannot map version $Version to a numeric four-part version" }
 $versionInfo = "{0}.{1}.{2}.{3}" -f $vm.Groups[1].Value, $vm.Groups[2].Value, $vm.Groups[3].Value, $(if ($vm.Groups[4].Success) { $vm.Groups[4].Value } else { 0 })
 & $iscc /Q "/DAppVersion=$Version" "/DVersionInfoVersion=$versionInfo" "/DSourceDir=$app" "/DOutputDir=$dist" "/DIconFile=$icon" (Join-Path $PSScriptRoot "cowatch.iss")
