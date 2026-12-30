@@ -639,6 +639,23 @@
           <span><b data-i18n="buffer_skip"></b><small data-i18n="buffer_skip_hint"></small></span></label>
       </fieldset>
 
+      <fieldset data-key="dropWait">
+        <legend data-i18n="set_drop_wait"></legend>
+        <label class="choice"><input type="radio" name="dropWait" value="go">
+          <span><b data-i18n="drop_go"></b><small data-i18n="drop_go_hint"></small></span></label>
+        <label class="choice"><input type="radio" name="dropWait" value="wait">
+          <span><b data-i18n="drop_wait"></b><small data-i18n="drop_wait_hint"></small></span></label>
+      </fieldset>
+
+      <fieldset data-key="nextEpisode">
+        <legend data-i18n="set_next_episode"></legend>
+        <label class="choice"><input type="radio" name="nextEpisode" value="ask">
+          <span><b data-i18n="next_ask"></b><small data-i18n="next_ask_hint"></small></span></label>
+        <label class="choice"><input type="radio" name="nextEpisode" value="auto">
+          <span><b data-i18n="next_auto"></b><small data-i18n="next_auto_hint"></small></span></label>
+      </fieldset>
+
+      <fieldset data-key="libraryDirs">
       <fieldset data-key="libraryDirs" data-setgroup="playback">
         <legend data-i18n="set_library"></legend>
         <ul class="dir-list" id="dirList"></ul>
@@ -671,6 +688,17 @@
         </div>
       </fieldset>
 
+      <fieldset data-key="autoSubs">
+        <legend data-i18n="set_auto_subs"></legend>
+        <label class="choice"><input type="radio" name="autoSubs" value="off">
+          <span><b data-i18n="auto_off"></b><small data-i18n="auto_off_hint"></small></span></label>
+        <label class="choice"><input type="radio" name="autoSubs" value="find">
+          <span><b data-i18n="auto_find"></b><small data-i18n="auto_find_hint"></small></span></label>
+        <label class="choice"><input type="radio" name="autoSubs" value="translate">
+          <span><b data-i18n="auto_translate"></b><small data-i18n="auto_translate_hint"></small></span></label>
+      </fieldset>
+
+      <fieldset id="aiFields">
       <fieldset id="aiFields" data-setgroup="subsai">
         <legend data-i18n="set_ai"></legend>
         <p class="hint" data-i18n="set_ai_hint"></p>

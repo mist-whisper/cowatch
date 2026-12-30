@@ -61,6 +61,8 @@ class Client:
         self.mic = False
         self.cam = False
         self.hevc: dict[str, bool] = no_hevc()
+        self.langs: list[str] = []  # the subtitles this viewer reads (autosubs.py)...
+        self.langs_guessed = False  # ...or, never chosen, the language of their page
         self.last_poke = 0.0
         self.chat_bucket = Bucket()
         self.report_bucket = Bucket(REPORT_BURST, REPORT_REFILL_S)
@@ -129,6 +131,10 @@ class Room:
         self.rate = 1.0
         self.loading = False  # server is restarting the stream
         self.paused_by: Optional[dict] = None  # {id, name} of who paused, for "Masha paused"
+        # viewer -> name: cut off, and the film stands still until they are back (DROP_WAIT=wait);
+        # `held_at` is where. Pressing play lets it go on without them.
+        self.held: dict[str, str] = {}
+        self.held_at = 0.0
         self.empty: Optional[tuple[float, float]] = None  # (monotonic, film seconds) when the last viewer left
         self.seq = 0
         self.playback_locked = False  # the host locked the controls: exempt hands only
@@ -162,6 +168,7 @@ class Room:
             return False
         self._freeze()
         self.playing = True
+        self.held.clear()
         return self._changed()
 
     def pause(self, by: Optional[Client] = None) -> bool:
@@ -170,6 +177,18 @@ class Room:
         self._freeze()
         self.playing = False
         self.paused_by = {"id": by.id, "name": by.name} if by is not None else None
+        return self._changed()
+
+    def hold(self, viewer: str, name: str, at: float) -> bool:
+        """The film stops at `at` until this viewer is back. In a room that is paused already it
+        only counts when it is waiting for someone else."""
+        if not self.playing and not self.held:
+            return False
+        if self.playing:
+            self.pause()
+            self.seek(at)
+            self.held_at = self.position
+        self.held[viewer] = name
         return self._changed()
 
     def seek(self, position: float) -> bool:
@@ -196,6 +215,7 @@ class Room:
     def reset(self) -> None:
         self.playing = False
         self.paused_by = None
+        self.held.clear()
         self.position = 0.0
         self.updated_at = now_ms()
         self.loading = False
@@ -283,6 +303,7 @@ class Room:
             "pausedBy": None if self.playing else self.paused_by,
             "locked": self.playback_locked,
             "muteAll": self.mute_all,
+            "awaited": list(self.held.values()),
             "seq": self.seq,
         }
 

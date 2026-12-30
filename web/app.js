@@ -336,6 +336,8 @@
       case 'media': applyMedia(msg.media); keepRetune(); break;
       case 'retune': onRetune(msg); break;
       case 'resumed': onResumed(msg); break;
+      case 'returned': onReturned(msg); break;
+      case 'next_soon': onNextSoon(msg); break;
       case 'progress': S.progress = msg; renderMediaInfo(); break;
       case 'subtitles': applyTracks(msg.tracks || []); break;
       case 'status': onStatus(msg); break;
@@ -360,6 +362,7 @@
     if (msg.key === 'restarting') return; // the stage shows its own loader
     if (['translating', 'translated', 'translate_failed'].includes(msg.key)) { onAiStatus(msg, params); return; }
     if (['aligning', 'aligned', 'align_failed'].includes(msg.key)) { onAlignStatus(msg, params); return; }
+    if (msg.key.startsWith('auto_subs_')) { onAutoSubs(msg, params); return; }
     // Opening a film takes a few steps: the loader on the stage follows them, for everyone.
     if (OPEN_ORDER.includes(msg.key)) {
       S.opening = true;
@@ -495,7 +498,7 @@
   function applyMedia (media) {
     const changedFilm = (S.media && S.media.mediaKey) !== (media && media.mediaKey);
     S.media = media;
-    if (changedFilm) { S.cues.clear(); resetAddonSubs(); ALIGN.swap = null; }
+    if (changedFilm) { S.cues.clear(); resetAddonSubs(); ALIGN.swap = null; dropAiNotice(); NEXT.dismissed = null; }
     if (!media || changedFilm) resetThumb();
     else if (!media.thumbs) hideThumb();
     if (!media) {
@@ -1866,12 +1869,40 @@
   const loud = new Map(); // member id -> { since, last }: when they started, and last were, loud
   const speaking = new Set();
 
+  // ---- how far I have watched: when I was cut off and am back, the server compares it with the
+  // room, and everyone may go back to it (onReturned). The player goes on from what it has in hand
+  // while the link is dead, so only that much counts: a jump to the room's place does not.
+  const SEEN_KEY = 'cowatch.seen.v1';
+  const SEEN_EVERY_MS = 5000;
+  const seen = { now: null, savedAt: 0 };
+  function noteSeen () {
+    if (!S.joined || !S.media || video.paused || video.seeking || video.readyState < 3) return;
+    const at = filmTime(); const mediaKey = S.media.mediaKey; const now = performance.now();
+    const heard = S.connected && (unanswered === null || now - unanswered < 5000);
+    if (!heard && seen.now && seen.now.mediaKey === mediaKey && Math.abs(at - seen.now.at) > 3) return;
+    seen.now = { at: Math.round(at * 10) / 10, mediaKey };
+    if (now - seen.savedAt > SEEN_EVERY_MS) saveSeen();
+  }
+  function saveSeen () { // for a page that is closed or reloaded meanwhile
+    seen.savedAt = performance.now();
+    try { if (seen.now) localStorage.setItem(SEEN_KEY, JSON.stringify(seen.now)); } catch { /* private mode */ }
+  }
+  function lastSeen () {
+    if (seen.now) return seen.now;
+    try { return JSON.parse(localStorage.getItem(SEEN_KEY)) || undefined; } catch { return undefined; }
+  }
+  video.addEventListener('timeupdate', noteSeen);
+  window.addEventListener('pagehide', saveSeen);
+
+  let beenIn = false; // this page was in the room before: after a server restart it is no news
   function sendHello () {
     S.sentHevc = codecSupport();
     send({
       type: 'hello', name: prefs.name, color: prefs.color, animal: myAnimal(),
-      mic: !!voice.mic, cam: !!voice.cam, hevc: S.sentHevc,
+      mic: !!voice.mic, cam: !!voice.cam, hevc: S.sentHevc, seen: lastSeen(), again: beenIn,
+      ...myLanguages(),
     });
+    beenIn = true;
   }
   const sendAv = () => send({ type: 'av', mic: !!voice.mic, cam: !!voice.cam });
   const sendRtc = (to, data) => send({ type: 'rtc', to, data });
@@ -2739,7 +2770,7 @@
       }
     }
     retuneCard();
-    nextCard(); resumeCard();
+    nextCard(); resumeCard(); returnedCard();
     el.shareAsks.hidden = !el.shareAsks.children.length;
     el.resumeAsks.hidden = !el.resumeAsks.children.length;
   }
@@ -3091,10 +3122,38 @@
     }
     keepPick();
     savePrefs();
+    if (S.joined) send({ type: 'langs', ...myLanguages() });
     ensureCues(trackId);
     syncAssFx();
     renderTracks();
     renderAll();
+  }
+  // The subtitles I read, for the server's own search (AUTO_SUBS, server/autosubs.py). Someone who
+  // never chose any here is guessed by the page's language; who turned them off wants none.
+  function myLanguages () {
+    const langs = [...new Set([prefs.primaryLang, prefs.secondaryLang].filter(Boolean))];
+    if (langs.length || Object.keys(prefs.picks).length) return { langs };
+    return { langs: [prefs.uiLang], langsGuessed: true };
+  }
+  function onAutoSubs (msg, params) {
+    const lang = params.lang;
+    params.lang = langName(lang);
+    if (msg.key === 'auto_subs_none') {
+      const tried = params.tried || [];
+      const name = (code) => (code === 'opensubtitles' ? 'OpenSubtitles'
+        : code.startsWith('os_') ? `OpenSubtitles (${t(`err_${code}`).replace(/[.!]$/, '')})` : t(`auto_subs_src_${code}`));
+      toast(t(tried.length ? 'status_auto_subs_none' : 'auto_subs_nothing', { ...params, tried: tried.map(name).join(', ') }), 'info', 9000);
+      return;
+    }
+    toast(t(params.unsure ? 'auto_subs_unsure' : `status_${msg.key}`, params), 'info', params.unsure ? 9000 : 5000);
+    if (msg.key !== 'auto_subs_found') return;
+    // It comes up by itself like any other of my language (applyTracks). Two more cases: only the
+    // file's signs-only subtitle was there until now, or I never chose any.
+    const current = S.tracks.find((tr) => tr.id === S.primary);
+    const never = !current && !prefs.primaryLang && !Object.keys(prefs.picks).length;
+    if (never || (prefs.primaryLang === lang && current && isForced(current))) selectTrack('primary', params.track);
+    const second = S.tracks.find((tr) => tr.id === S.secondary);
+    if (prefs.secondaryLang === lang && second && isForced(second)) selectTrack('secondary', params.track);
   }
   el.primarySel.addEventListener('change', () => selectTrack('primary', el.primarySel.value));
   el.secondarySel.addEventListener('change', () => selectTrack('secondary', el.secondarySel.value));
@@ -3304,7 +3363,7 @@
   // two clicks at the end of an episode do not skip one. Near the end a card over the picture
   // offers it to whoever may open it. A film opened again starts paused where it was left: the
   // server says so (`resumed`) and anyone may start it from the beginning.
-  const NEXT = { offeredFor: null, dismissed: null, film: null };
+  const NEXT = { offeredFor: null, dismissed: null };
   const RESUMED = { ask: null, timer: null };
   const NEXT_OFFER_S = 60;
   const nextBtn = $('#nextBtn');
@@ -3333,23 +3392,55 @@
   }
   nextBtn.addEventListener('click', openNext);
   // Once a second: the last minute of the film (or its end) offers the next episode. "Not now"
-  // holds until another film opens; the resume notice goes once the room has left that point.
+  // holds until another film opens (applyMedia); the resume notice goes once the room has left that point.
   setInterval(() => {
     const m = S.media;
-    const film = m ? m.mediaKey : null;
-    if (film !== NEXT.film) { NEXT.film = film; NEXT.dismissed = null; }
     if (RESUMED.ask && m && Math.abs(expectedPosition() - RESUMED.ask.at) > 5) { RESUMED.ask = null; renderShareAsks(); }
+    if (RETURNED.ask && m && expectedPosition() - RETURNED.ask.at < 5) { RETURNED.ask = null; renderShareAsks(); } // taken back
     const near = !!m && m.duration > 0 && expectedPosition() >= m.duration - Math.min(NEXT_OFFER_S, m.duration / 4);
     const key = near && canOpenNext() && NEXT.dismissed !== m.mediaKey ? m.mediaKey : null;
     if (key !== NEXT.offeredFor) { NEXT.offeredFor = key; renderShareAsks(); }
   }, 1000);
   function nextCard () {
     const m = S.media;
-    if (!m || !m.next || NEXT.offeredFor !== m.mediaKey) return;
+    if (soonCard() || !m || !m.next || NEXT.offeredFor !== m.mediaKey) return;
     const card = shareCard(t('next_offer', { label: m.next.label }));
     card.dataset.next = '1';
-    const later = () => { NEXT.dismissed = m.mediaKey; NEXT.offeredFor = null; renderShareAsks(); };
+    const later = () => { // also when it would open by itself at the end (NEXT_EPISODE=auto)
+      NEXT.dismissed = m.mediaKey; NEXT.offeredFor = null;
+      send({ type: 'next_stop', mediaKey: m.mediaKey });
+      renderShareAsks();
+    };
     cardButtons(card, [[t('next_later'), 'ghost', later], [t('next_play'), 'primary', openNext]]);
+  }
+  // NEXT_EPISODE=auto: the server counts down at the end of an episode and opens the next one;
+  // everyone sees it and may stop it. The seconds change in place, so that a press is never lost.
+  const SOON = { ask: null, timer: null };
+  const soonText = () => t('next_soon', { label: SOON.ask.label, s: Math.max(1, Math.ceil((SOON.ask.until - performance.now()) / 1000)) });
+  function onNextSoon (msg) {
+    clearInterval(SOON.timer);
+    SOON.ask = msg.in > 0 ? { until: performance.now() + msg.in * 1000, label: msg.label, mediaKey: msg.mediaKey } : null;
+    if (SOON.ask) {
+      SOON.timer = setInterval(() => {
+        if (performance.now() > SOON.ask.until + 3000) { onNextSoon({ in: 0 }); return; } // cut off meanwhile
+        const text = $('#shareAsks [data-soon] span');
+        if (text) text.textContent = soonText();
+      }, 250);
+    }
+    renderShareAsks();
+  }
+  function soonCard () {
+    const ask = SOON.ask;
+    if (!ask || !S.media || S.media.mediaKey !== ask.mediaKey) return false;
+    const card = shareCard(soonText());
+    card.dataset.soon = '1';
+    const buttons = [[t('next_stop'), 'ghost', () => {
+      NEXT.dismissed = ask.mediaKey; NEXT.offeredFor = null;
+      send({ type: 'next_stop', mediaKey: ask.mediaKey });
+    }]];
+    if (canOpenNext()) buttons.push([t('next_now'), 'primary', openNext]);
+    cardButtons(card, buttons);
+    return true;
   }
   function onResumed (msg) {
     RESUMED.ask = { at: Number(msg.at) || 0, mediaKey: msg.mediaKey };
@@ -3366,6 +3457,27 @@
     const close = () => { RESUMED.ask = null; renderShareAsks(); };
     cardButtons(card, [[t('resume_restart'), 'ghost', () => { close(); seekTo(0); }],
       [t('resume_continue'), 'primary', close]]);
+  }
+
+  // ---- someone was cut off and the film went on: everyone may take it back to where they were.
+  // The card goes by itself, also when the room is taken near that place.
+  const RETURNED = { ask: null, timer: null };
+  function onReturned (msg) {
+    RETURNED.ask = { ...msg, at: Number(msg.at) || 0 };
+    clearTimeout(RETURNED.timer);
+    RETURNED.timer = setTimeout(() => { RETURNED.ask = null; renderShareAsks(); }, 30000);
+    renderShareAsks();
+  }
+  function returnedCard () {
+    const ask = RETURNED.ask;
+    if (!ask) return;
+    if (!S.media || S.media.mediaKey !== ask.mediaKey) { RETURNED.ask = null; return; }
+    const params = { name: ask.name, at: fmtTime(ask.at), missed: fmtTime(ask.missed) };
+    const card = shareCard(t(ask.id === S.clientId ? 'returned_me' : 'returned_other', params));
+    card.dataset.returned = '1';
+    const close = () => { RETURNED.ask = null; renderShareAsks(); };
+    cardButtons(card, [[t('returned_stay'), 'ghost', close],
+      [t('returned_go'), 'primary', () => { close(); seekTo(ask.at - 2); }]]);
   }
 
   // ---------------------------------------------------------------- film folders
@@ -3458,7 +3570,10 @@
       renderAudienceShare();
       renderUpdate(status.update);
       if (status.ai) { AI.status = status.ai; renderAi(); }
-      if (ALIGN.allowed !== !!status.canAlign) { ALIGN.allowed = !!status.canAlign; renderTracks(); }
+      if (ALIGN.allowed !== !!status.canAlign || ALIGN.sound !== !!status.canAlignSound) {
+        ALIGN.allowed = !!status.canAlign; ALIGN.sound = !!status.canAlignSound;
+        renderTracks();
+      }
     } catch { /* offline: the websocket indicator already shows it */ }
   }
 
@@ -3707,6 +3822,9 @@
     setRadio('quality', pick('quality', cur.maxCopyKbps ? 'manual' : 'original'));
     el.qualityMbps.value = locked.has('quality') && cur.maxCopyKbps ? cur.maxCopyKbps / 1000 : v.qualityMbps;
     setRadio('bufferWait', pick('bufferWait', cur.bufferWait));
+    setRadio('dropWait', pick('dropWait', cur.dropWait));
+    setRadio('nextEpisode', pick('nextEpisode', cur.nextEpisode));
+    setRadio('autoSubs', pick('autoSubs', cur.autoSubs));
     SH.dirs = [...pick('libraryDirs', cur.libraryDirs)];
     setRadio('mediaControl', pick('mediaControl', cur.mediaControl));
     el.osApiKey.value = pick('osApiKey', cur.osApiKey);
@@ -3893,7 +4011,8 @@
       connection: radio('connection'), mediaDelivery: radio('mediaDelivery') || 'local',
       ...r2Body(), r2MaxMbps: Number(el.r2MaxMbps.value) || 16, r2Strict: el.r2Strict.checked ? 'on' : 'off',
       quality: radio('quality'), qualityMbps: Number(el.qualityMbps.value) || 8,
-      bufferWait: radio('bufferWait') || 'wait',
+      bufferWait: radio('bufferWait') || 'wait', dropWait: radio('dropWait') || 'go',
+      nextEpisode: radio('nextEpisode') || 'ask', autoSubs: radio('autoSubs') || 'off',
       libraryDirs: SH.dirs, mediaControl: radio('mediaControl'), port: Number(el.port.value) || 0,
       torrentUploadLimit: Math.max(0, Number(el.torrentUploadLimit.value) || 0), iceServers: el.iceServers.value,
       osApiKey: el.osApiKey.value.trim(), osUsername: el.osUsername.value.trim(), addons: el.addonsToggle.checked ? 'on' : 'off',
@@ -4668,6 +4787,11 @@
     }
     renderAi();
   });
+  // A translation belongs to its film: it goes on quietly on the server when the room opens another.
+  function dropAiNotice () {
+    if (AI.toast) AI.toast.remove();
+    AI.toast = null; AI.asked = null; AI.status.busy = null;
+  }
   // One notice follows the translation for everyone, like the steps of opening a film.
   function onAiStatus (msg, params) {
     const lang = langName(params.lang || '');
@@ -4701,7 +4825,7 @@
   // ---- automatic alignment to another subtitle (server/align.py): "Otomatik hizala" in the list
   // of this film's subtitles, with the subtitle to fit it to. The result is a new subtitle for
   // everyone ("… · hizalı"); one notice follows it for everyone, like a translation.
-  const ALIGN = { allowed: false, open: null, busy: null, toast: null, swap: null };
+  const ALIGN = { allowed: false, sound: false, open: null, busy: null, toast: null, swap: null };
   // Best references first: the file's own subtitles, then ones matched by the file's hash, then
   // my main subtitle (each in the same language first); never the subtitle itself or what was
   // made from it.
@@ -4710,8 +4834,12 @@
     return S.tracks.filter((tr) => tr.id !== track.id && tr.fromTrack !== track.id)
       .sort((a, b) => score(a) - score(b));
   }
+  const ALIGN_TOLD = ['align_unsure', 'align_unsure_sound', 'align_failed', 'align_empty', 'align_few_lines', 'align_not_ready', 'align_no_sound'];
   function alignControls (li, track) {
-    const refs = alignReferences(track);
+    // The film's own sound last: a subtitle that fits is quicker and surer (speech.py reads the
+    // whole film), but without one it is the only way that needs no hand.
+    const refs = alignReferences(track).map((tr) => [tr.id, trackLabel(tr)]);
+    if (ALIGN.sound) refs.push(['sound', t('align_sound')]);
     if (!ALIGN.allowed || !refs.length) return;
     const btn = document.createElement('button');
     btn.type = 'button'; btn.className = 'ghost align-btn'; btn.textContent = t('align_auto');
@@ -4724,7 +4852,7 @@
     const text = document.createElement('span'); text.textContent = t('align_reference');
     const select = document.createElement('select');
     select.className = 'align-ref'; select.title = t('align_reference');
-    fillSelect(select, refs.map((tr) => [tr.id, trackLabel(tr)]), refs[0].id);
+    fillSelect(select, refs, refs[0][0]);
     const go = document.createElement('button');
     go.type = 'button'; go.className = 'primary align-go'; go.textContent = t('align_go');
     go.disabled = !!ALIGN.busy;
@@ -4746,7 +4874,7 @@
       } catch (err) {
         // A failed alignment already has everyone's notice.
         const code = String(err && err.message).split(':')[0];
-        if (!['align_unsure', 'align_failed', 'align_empty'].includes(code)) toast(errorText(err), 'error');
+        if (!ALIGN_TOLD.includes(code)) toast(errorText(err), 'error');
       }
       renderTracks();
     });
@@ -4771,10 +4899,10 @@
     let text;
     if (msg.key === 'aligning') {
       ALIGN.busy = true;
-      text = t('status_aligning', { label: name });
+      text = t(params.sound ? 'status_aligning_sound' : 'status_aligning', { label: name });
     } else if (msg.key === 'aligned') {
       text = t('status_aligned', { label: name, how: alignNote(params) });
-      if (params.segments > 1) text += ` ${t('align_check')}`;
+      if (params.segments > 1 || params.sound) text += ` ${t('align_check')}`;
     } else {
       const key = `err_${params.code}`;
       const known = (I18N[prefs.uiLang] || {})[key] || I18N.en[key];
@@ -5981,7 +6109,7 @@
   function onKicked () {
     if (S.kicked) return;
     S.kicked = true;
-    S.joined = false;
+    S.joined = false; beenIn = false;
     clearTimeout(reconnectTimer);
     closeAllPeers();
     useTrack('mic', null);
@@ -6148,6 +6276,8 @@
         text = t('waiting_for', { names: names.join(', ') || '…' });
       } else if (S.autoplayBlocked && S.joined) {
         text = t('autoplay_blocked'); clickable = true;
+      } else if (!S.room.playing && S.room.awaited && S.room.awaited.length) { // cut off, and the film waits (DROP_WAIT)
+        text = t('waiting_lost', { names: S.room.awaited.join(', ') }); note = true;
       } else if (!S.room.playing && S.room.pausedBy && S.room.pausedBy.id !== S.clientId) {
         text = t('paused_by', { name: S.room.pausedBy.name }); note = true;
       }

@@ -74,7 +74,7 @@ copy .env.example .env      # optional, for developers: settings normally go on 
 
 Python 包都装进项目的 `.venv`。用 `npm.cmd` 不用 `npm`，是避开 PowerShell 的脚本执行策略。没有 `py` 就把第一行换成 `python`。macOS/Linux：`pip install -r requirements.txt`，`cd torrent-helper && npm install && cd ..`，`python3 run.py`。
 
-源码运行时想要桌面快捷方式，运行 `powershell -ExecutionPolicy Bypass -File tools\masaustu-kisayolu.ps1`，桌面上多一个“CoWatch”图标，做一次就够。点它运行的是 `tools\cowatch-baslat.ps1`：Tailscale 没开就启动，服务器没跑就在新窗口启动 `run.py`，然后在浏览器打开房间。端口的读法和 `run.py` 一致，依次找环境变量、`.env`、设置。关浏览器标签页，服务器照常跑；关控制台窗口（或 Ctrl+C）才停，torrent helper 和 Tailscale 链接跟着一起停。
+源码运行时想要桌面快捷方式，运行 `powershell -ExecutionPolicy Bypass -File tools\masaustu-kisayolu.ps1`，桌面上多一个“CoWatch”图标，做一次就够。点它运行的是 `tools\cowatch-baslat.ps1`：Tailscale 装了没开就启动，没装也能开（只有本机和局域网链接），服务器没跑就在新窗口启动 `run.py`，然后在浏览器打开房间。端口的读法和 `run.py` 一致，依次找环境变量、`.env`、设置。关浏览器标签页，服务器照常跑；关控制台窗口（或 Ctrl+C）才停，torrent helper 和 Tailscale 链接跟着一起停。
 
 `run.py` 打印两个链接，控制台消息默认中文（系统语言是土耳其语或英语时跟随系统）：
 
@@ -178,6 +178,9 @@ magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A
 | `AUTO_DISSOLVE` | on | `off` = 空房不自动解散 |
 | `MEDIA_CONTROL` | everyone | `trusted` = 只有放映员和管理员能打开、关闭电影 |
 | `BUFFER_WAIT` | wait | `skip` = 打开可选的 **60 秒规则**（卡 20 秒房间先走，卡住的人 60 秒内不暂停房间） |
+| `DROP_WAIT` | go | `wait` = 有人断线时影片停下来等他回来 |
+| `NEXT_EPISODE` | ask | `auto` = 一集播完倒计时后自动打开下一集 |
+| `AUTO_SUBS` | off | `find` = 缺字幕时按来源顺序自动查找；`translate` = 找不到再翻译 |
 | `ADDONS_ENABLED` | 0 | 1 = 加载插件（默认不带任何插件、不出现海报墙；也可在设置 → 高级里打开，立即生效）。老用户手动加过插件的升级后保持开启 |
 | `ADDONS_BUILTIN` | 1 | 插件开启时：0 = 不要内置插件（Cinemeta、Public Domain Movies），只用手动加的 |
 | `ADDONS_STREMIO` | 0 | 1 = 启动时若还没手动加过插件，导入本机 Stremio 里装好的 |
@@ -231,6 +234,8 @@ python tests/e2e/voice_camera.py      # voice and camera
 python tests/e2e/film_file.py         # subtitles and sound tracks inside a file, storage
 python tests/e2e/slow_link.py         # a viewer with a slow link (about six minutes)
 python tests/e2e/next_episode.py      # the next episode and resuming
+python tests/e2e/auto_subs.py         # missing subtitles found by themselves
+python tests/e2e/room_options.py      # waiting for a lost viewer, the next episode by itself
 python tests/e2e/hevc_copy.py         # direct HEVC copy and live transcode fallback
 python tests/e2e/setup_wizard.py      # the first-run setup wizard and the tour
 ```

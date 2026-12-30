@@ -34,7 +34,9 @@ from starlette.websockets import WebSocketState
 
 from .addons import AddonError, AddonStore, episode_label, magnet, subtitle_key, subtitle_lang
 from .config import AI_PRESETS, CHOICES, get_settings, load_saved, locked_settings, new_access_key, save_saved
-from . import align, cleanup, episodes, filepicker, library, netpanel, onboarding, stremio, tailscale, translate, tunnel, updates
+from . import align, cleanup, episodes, filepicker, library, netpanel, onboarding, speech, stremio, tailscale, translate, tunnel, updates
+from .attendance import Attendance, Back, Gone
+from .autosubs import LANGS_PER_VIEWER, AutoSubs
 from .awake import KeepAwake
 from .version import VERSION
 from .positions import PositionStore
@@ -68,8 +70,12 @@ from .net import tls
 from .torrent_client import HelperError, TorrentHelper
 
 log = logging.getLogger("cowatch")
+SOUND = "sound"  # in place of a subtitle's id: align to the film's own sound (speech.py)
 PLAYBACK_LOG = "playback.log"
 PLAYBACK_LOG_MAX = 1_000_000
+AUTO_NEXT_S = 10  # NEXT_EPISODE=auto: the countdown at the end of an episode
+AUTO_START_S = 2.0  # ...the pages load the new one for this long before it starts
+AUTO_NEXT_IN_A_ROW = 3  # ...and after so many with nobody touching anything it rests
 
 COOKIE = "cw_key"
 VIEWER_COOKIE = "cw_viewer"  # one per browser, so the host's trust survives a reconnect
@@ -154,18 +160,28 @@ class Controller:
         self._relays: set[asyncio.Task] = set()
         self.screen_paused = False  # the film was paused for a screen share: it goes on afterwards
         self.awake = KeepAwake()  # the host's computer does not sleep while the room watches (awake.py)
-        self.translating: Optional[str] = None  # the language of the translation running now
+        self.attendance = Attendance()  # who left or was cut off, until they are back (attendance.py)
+        self.translating: dict[str, str] = {}  # film -> the language of its translation running now
         self.aligning: Optional[str] = None  # the subtitle being aligned now (server/align.py)
+        self.sound: tuple[tuple, list] = ((), [])  # the last film listened to (key, audio stream) and its speech
         self.open_task: Optional[asyncio.Task] = None  # the film being opened, to cancel
         self.opening_hash: Optional[str] = None  # its torrent, for the progress shown while it opens
+        self.embedded_task: Optional[asyncio.Task] = None  # the reading of them that runs now
+        self.autosubs = AutoSubs(self)  # AUTO_SUBS: finds the missing subtitles by itself (autosubs.py)
         self.embedded_tried: set[str] = set()  # films whose own subtitles were read (or tried) this run
         self.briefs: dict[tuple[str, str], str] = {}  # (film, source subtitle) -> its brief, for the next language
+        # (film, source subtitle, language, model) -> what a translation that failed had finished
+        self.unfinished: dict[tuple, translate.Memo] = {}
         self.luma: dict[str, LumaTrack] = {}  # client id -> brightness samples, for the black picture check
         self.net_noticed: dict[str, float] = {}  # viewer -> when the host last heard they keep stalling
         self.hevc_logged: dict[str, tuple[bool, bool, bool]] = {}  # viewer -> last logged HEVC capabilities
         self.last_jump = -math.inf  # monotonic: the last seek, after which everyone loads for a moment
         self.jumped_to = 0.0  # its film time: a stall is never taken back before it
         self.next_item: Optional[dict] = None  # the next episode of the film playing (find_next)
+        self.auto_task: Optional[asyncio.Task] = None  # NEXT_EPISODE=auto: the countdown, then the opening
+        self.auto_counting = False  # ...while the countdown shows on the pages
+        self.auto_off: Optional[str] = None  # the film whose countdown was stopped by hand
+        self.auto_run = 0  # episodes opened by themselves since anyone last touched anything
         self.positions = PositionStore(cfg.data_dir / "positions.json")  # where each film was left
         self.skipmarks = SkipMarkStore(cfg.data_dir / "skipmarks.json")  # manual intro/outro marks per series
         self.thumbs = ThumbMaker(cfg, ThumbStore(cfg.thumbs_dir))  # pictures over the seek bar (thumbs.py)
@@ -308,8 +324,29 @@ class Controller:
 
     async def leave(self, client: Client) -> None:
         """A viewer goes: the connection closed, or the host removed them. Twice is harmless."""
+    async def tell_viewers(self, msg: dict, exclude: Optional[Client] = None) -> None:
+        """To those watching, not to pages still on the join screen."""
+        for member in list(self.room.clients.values()):
+            if member.joined and member is not exclude:
+                self._relay_to(member, msg)
+
+    def _here(self, client: Client) -> bool:
+        """This viewer is in the room with another tab, too."""
+        return bool(client.viewer) and any(c.joined and c is not client and c.viewer == client.viewer
+                                           for c in self.room.clients.values())
+
+    async def leave(self, client: Client, how: str = "left") -> None:
+        """A viewer goes. `how`: "left" (closed the page), "lost" (cut off) or "removed" (by the
+        host, who knows). Twice is harmless."""
         if client.id not in self.room.clients:
             return
+        if client.joined and not self._here(client):
+            viewer = client.viewer or client.id
+            if how == "removed":
+                self.attendance.forget(viewer)
+            else:  # the others hear it after a moment, unless it was only a reload (_watch_room)
+                self.attendance.left(viewer, Gone(client.name, self.film_key(), self.room.current_position(),
+                                                  lost=how == "lost"))
         changed = self.room.remove(client.id)
         self.luma.pop(client.id, None)  # its picture no longer counts for the others
         await self.room.broadcast(self.room.members_msg())
@@ -344,6 +381,78 @@ class Controller:
             await self.seek(self.room.empty[1])
         self.room.empty = None
 
+    def film_key(self) -> Optional[str]:
+        return self.session.source.media_key if self.session is not None else None
+
+    async def arrived(self, client: Client, seen: object, again: bool = False) -> None:
+        """A viewer pressed "Join" or is back after a cut: the others hear it, and when the film
+        went on without them for a while, everyone can take it back to where they were. `again`: the
+        page was in the room before. When nobody here knows of it, the server has restarted (settings
+        saved) and everyone comes back at once: no news."""
+        viewer = client.viewer or client.id
+        back = self.attendance.back(viewer, self.film_key(), self.room.current_position(), seen)
+        if viewer in self.room.held:
+            await self.lost_one_back(viewer, back.missed_from if back is not None else None)
+            back = Back(announce=True)  # nothing was missed: no card, only the news
+        if back is None:
+            key = None if again else "viewer_joined"
+        elif back.announce and back.missed_from is None:
+            key = "viewer_back"
+        else:
+            key = None  # a reload nobody noticed, or the card below says it
+        if key is not None:
+            await self.tell_viewers({"type": "status", "key": key, "level": "info", "params": {"name": client.name}},
+                                    exclude=client)
+        if back is not None and back.missed_from is not None:
+            log.info("%s is back and missed %.0f s", client.name, self.room.current_position() - back.missed_from)
+            await self.tell_viewers({"type": "returned", "id": client.id, "name": client.name,
+                                     "at": round(back.missed_from, 1), "mediaKey": self.film_key(),
+                                     "missed": round(self.room.current_position() - back.missed_from)})
+
+    async def wait_for_lost(self, viewer: str, gone: Gone) -> None:
+        """DROP_WAIT=wait: the film stops where this viewer was cut off (as for a stall: at most
+        10 s back, and never to before the last seek) and goes on by itself when they are back.
+        Whoever does not want to wait presses play."""
+        if gone.film is None or gone.film != self.film_key() or not any(c.joined for c in self.room.clients.values()):
+            return
+        now_at = self.room.current_position()
+        earliest = max(now_at - 10, self.jumped_to - 0.5)
+        if self.room.hold(viewer, gone.name, gone.at if earliest <= gone.at < now_at else now_at):
+            log.info("waiting for %s at %.1f", gone.name, self.room.position)
+            await self.broadcast_state()
+
+    async def lost_one_back(self, viewer: str, missed_from: Optional[float]) -> None:
+        """Someone the film stands still for is here again: when they were the last one it goes on,
+        from where their page had stopped, if that was well before (a cut is noticed late)."""
+        self.room.held.pop(viewer, None)
+        if not self.room.held:
+            if missed_from is not None and abs(self.room.position - self.room.held_at) < 0.5:
+                await self.seek(missed_from)
+            if len({c.viewer or c.id for c in self.room.clients.values() if c.joined}) > 1:
+                self.room.play()
+        await self.broadcast_state()
+
+    async def stop_empty_room(self) -> None:
+        """Everyone has gone (laptops closed, the browser quit) while the film played. It used to
+        run on to its end by itself, and the end forgets where the film was left; now it stops
+        where the last viewer left it."""
+        away = self.room.empty_for()
+        if away is None or away < EMPTY_PAUSE_S:
+            return
+        _, left_at = self.room.empty
+        self.room.empty = None
+        self.room.pause()
+        self.room.seek(left_at)
+        self.note_position(flush=True)
+        log.info("nobody in the room: stopped at %.1f", left_at)
+        await self.broadcast_state()
+
+    async def back_to_empty_room(self) -> None:
+        """Someone is back before that: nobody saw what played meanwhile, so it plays again."""
+        if self.room.empty_for() is not None:
+            await self.seek(self.room.empty[1])
+        self.room.empty = None
+
     def drop_dead(self, client: Client) -> None:
         """A send to this viewer failed or took longer than `room.SEND_TIMEOUT_S`: it would
         hear nothing more (a zombie with an open page and no state). It leaves the room at once,
@@ -353,7 +462,7 @@ class Controller:
             return  # gone already (kicked, or the connection closed)
 
         async def drop() -> None:
-            await self.leave(client)
+            await self.leave(client, "lost")
             try:
                 await asyncio.wait_for(client.ws.close(code=DEAD_CLOSE), timeout=5)
             except Exception:
@@ -371,7 +480,7 @@ class Controller:
         """The host removes someone, usually a ghost: a page left open on a phone, or a join
         that never finished while the server was slow. They go from the room at once; the page,
         if it is still there, is told so and does not reconnect by itself."""
-        await self.leave(target)
+        await self.leave(target, "removed")
 
         async def close() -> None:  # a dead connection may take a while: not on the host's turn
             await target.send({"type": "kicked"})
@@ -406,6 +515,23 @@ class Controller:
         changed = (mic, cam) != (client.mic, client.cam)
         client.mic, client.cam = mic, cam
         return changed
+
+    @staticmethod
+    def _set_langs(client: Client, msg: dict) -> None:
+        langs = msg.get("langs")
+        clean = [x for x in dict.fromkeys(langs if isinstance(langs, list) else []) if isinstance(x, str) and LANG_RE.match(x)]
+        client.langs, client.langs_guessed = clean[:LANGS_PER_VIEWER], msg.get("langsGuessed") is True
+
+    async def tell_readers(self, lang: str, msg: dict) -> None:
+        """To those who read subtitles in this language."""
+        for client in list(self.room.clients.values()):
+            if client.joined and lang in client.langs:
+                self._relay_to(client, msg)
+
+    def can_auto_translate(self, lang: str) -> bool:
+        """AUTO_SUBS=translate is the host's own yes to the cost, for a language someone chose."""
+        return cfg.ai_enabled and any(c.joined and not c.langs_guessed and lang in c.langs
+                                      for c in self.room.clients.values())
 
     def log_report(self, client: Client, report: dict) -> None:
         """A viewer's player trouble: to the console and to data/playback.log (1 MB, then .old)."""
@@ -499,6 +625,7 @@ class Controller:
             if not client.chat_bucket.take(time.monotonic()):
                 await client.send({"type": "status", "key": "chat_slow", "level": "error", "params": {}})
                 return
+            self.auto_run = 0
             self.room.chat_seq += 1
             out = {"type": "chat", "id": self.room.chat_seq, "from": client.id, "name": client.name,
                    "color": client.color, "text": text, "ts": now_ms()}
@@ -617,10 +744,12 @@ class Controller:
             await self.room.broadcast(self.room.members_msg())
         elif kind == "hello":
             client.name = clean_name(msg.get("name"))
+            first = not client.joined and not self._here(client)
             client.joined = True
             client.animal = msg.get("animal") if msg.get("animal") in ANIMALS else "ball"
             client.hevc = hevc_caps(msg.get("hevc"))
             self._set_av(client, msg)
+            self._set_langs(client, msg)
             taken = {c.color for c in self.room.clients.values() if c is not client and c.color}
             client.color = pick_color(msg.get("color"), taken)
             if "hevc" in msg:
@@ -631,8 +760,14 @@ class Controller:
                     if target.host:
                         self._relay_to(target, {"type": "joined_notice", "name": client.name})
             await self.back_to_empty_room()
+            if first:
+                await self.arrived(client, msg.get("seen"), again=msg.get("again") is True)
             await self.check_remote()
             await self.check_codecs(who=client)
+            self.autosubs.soon(cfg.auto_subs)
+        elif kind == "langs" and client.joined:
+            self._set_langs(client, msg)
+            self.autosubs.soon(cfg.auto_subs)
         elif kind == "netstat":
             self.on_netstat(client, msg)
         elif kind == "buffering":
@@ -656,9 +791,15 @@ class Controller:
                         self.room.seek(stalled_at)
                 await self.broadcast_state()
                 await self.room.broadcast(self.room.members_msg())
+        elif kind == "next_stop" and client.joined:  # "Stop" on the countdown, "Not now" on the card before it
+            if msg.get("mediaKey") == self.film_key():
+                self.auto_off, self.auto_run = self.film_key(), 0
+                await self.stop_auto_next()
         elif kind in ("play", "pause", "seek") and self.ready:
             if self.room.playback_locked and not self.room.is_exempt(client):
                 return  # the host locked the controls
+            self.auto_run = 0
+            await self.stop_auto_next()
             if kind == "play":
                 if self.room.current_position() >= self.session.duration - 1.0:
                     await self.seek(0.0)  # play again from the start
@@ -957,6 +1098,7 @@ class Controller:
             if resume:
                 self.room.seek(resume)  # paused there; everyone is told and may start from 0
             self.next_item = upcoming
+            self.auto_off = None
             # State first: clients pick their start position from it when the new stream loads.
             await self.broadcast_state()
             await self.broadcast_media()
@@ -965,6 +1107,7 @@ class Controller:
             if resume:
                 await self.room.broadcast({"type": "resumed", "at": round(resume, 1), "mediaKey": source.media_key})
             self.embedded_soon(session)
+            self.autosubs.soon(cfg.auto_subs, opened=True)
             self.thumbs_soon(session)
 
     # ---- the next episode and resuming (episodes.py, positions.py)
@@ -995,7 +1138,7 @@ class Controller:
             current = next((p for p, f in videos.items() if f["index"] == src.file_index), None)
             after = current and episodes.pick_next(list(videos), current)
             if after:
-                item = {"kind": "torrent", "label": episodes.label(after),
+                item = {"kind": "torrent", "label": episodes.label(after), "sure": episodes.follows(current, after),
                         "torrent": {"infoHash": src.info_hash, "fileIndex": videos[after]["index"]}}
                 content = next_content(src.content_type, src.content_id, episodes.episode(after))
                 if content:
@@ -1006,7 +1149,8 @@ class Controller:
             after = episodes.pick_next(names, path.name) if path.name in names else None
             if after:
                 kind = "library" if in_library(path) else "local"
-                item = {"kind": kind, "label": episodes.label(after), "path": str(path.parent / after)}
+                item = {"kind": kind, "label": episodes.label(after), "sure": episodes.follows(path.name, after),
+                        "path": str(path.parent / after)}
         if item is not None and audio_lang and audio_lang != "und":
             item["audioLang"] = audio_lang
         return item
@@ -1015,6 +1159,54 @@ class Controller:
         item = self.next_item
         self.start_open(torrent=item.get("torrent"), path=item.get("path"),
                         audio_lang=item.get("audioLang"), content=item.get("content"))
+
+    # NEXT_EPISODE=auto: at the end of an episode every page counts down and shows a button to stop
+    # it; then the next one opens and starts. The server decides, so the host need not be there.
+    async def plan_auto_next(self, session: MediaSession) -> None:
+        item, film = self.next_item, session.source.media_key
+        if cfg.next_episode != "auto" or item is None or not item.get("sure") or self.opening or film == self.auto_off:
+            return
+        if cfg.drop_wait == "wait" and self.attendance.just_lost(film, 60):
+            return  # cut off right at the end: the next one does not start without them
+        if self.auto_run >= AUTO_NEXT_IN_A_ROW:
+            await self.status("auto_next_rest", n=self.auto_run)  # everyone may be asleep
+            return
+        await self.stop_auto_next()
+        self.auto_counting = True
+        await self.tell_viewers({"type": "next_soon", "in": AUTO_NEXT_S, "label": item["label"], "mediaKey": film})
+
+        async def count_down() -> None:
+            await asyncio.sleep(AUTO_NEXT_S)
+            self.auto_counting = False
+            await self.tell_viewers({"type": "next_soon", "in": 0})
+            if (session is self.session and item is self.next_item and not self.opening and not self.room.playing
+                    and self.room.screen is None and self._anyone()):
+                self.auto_run += 1
+                await self._open_next_and_play()
+        self.auto_task = asyncio.create_task(count_down())
+
+    async def stop_auto_next(self) -> None:
+        """Someone pressed something: the countdown ends, and what is opening waits for a press."""
+        task, self.auto_task = self.auto_task, None
+        if task is not None:
+            task.cancel()
+        if self.auto_counting:
+            self.auto_counting = False
+            await self.tell_viewers({"type": "next_soon", "in": 0})
+
+    async def _open_next_and_play(self) -> None:
+        before = self.session
+        self.open_next()
+        await asyncio.wait([self.open_task])
+        session = self.session
+        if session is None or session is before:
+            return  # it did not open: the message says why
+        await asyncio.sleep(AUTO_START_S)
+        if session is self.session and self.ready and self.room.screen is None and self._anyone() and self.room.play():
+            await self.broadcast_state()
+
+    def _anyone(self) -> bool:
+        return any(c.joined for c in self.room.clients.values())
 
     def note_position(self, flush: bool = False) -> None:
         """Remembers where the room is in the film playing (written every 15 s at most)."""
@@ -1041,7 +1233,7 @@ class Controller:
         if all(s["index"] in have for s in session.info.subtitles):
             self.embedded_tried.add(key)
             return
-        asyncio.create_task(self.extract_embedded(session))
+        self.embedded_task = asyncio.create_task(self.extract_embedded(session))
 
     async def extract_embedded(self, session: MediaSession) -> None:
         key = session.source.media_key
@@ -1138,6 +1330,7 @@ class Controller:
                 pass
 
     async def close_media(self) -> None:
+        await self.stop_auto_next()
         await self.cancel_open()
         self._cancel_restart()
         self.note_position(flush=True)
@@ -1200,30 +1393,30 @@ class Controller:
             if best is None:
                 not_found.append(lang)
                 continue
-            attrs = best["attributes"]
-            file_id = attrs["files"][0]["file_id"]
-            existing = self.store.find(session.source.media_key, fileId=file_id)
-            if existing:
-                added.append(existing)
-                continue
-            data, meta = await self.os.download(file_id)
-            text = decode_bytes(data, lang)
-            cues = parse_cues(text)
-            release = (attrs.get("release") or attrs["files"][0].get("file_name") or "").strip()
-            track = self.store.add(
-                session.source.media_key, lang, release[:80] or "OpenSubtitles", "opensubtitles", cues,
-                extra={"fileId": file_id, "hashMatch": bool(attrs.get("moviehash_match")),
-                       "remaining": meta.get("remaining")},
-                raw=text,
-            )
-            added.append(track)
+            added.append(await self.take_opensubtitle(session, best, lang))
         await self.broadcast_tracks()
         return {"added": added, "notFound": not_found}
 
-    async def addon_subtitles(self) -> list[dict]:
+    async def take_opensubtitle(self, session: MediaSession, best: dict, lang: str) -> dict:
+        """Downloads a search result into the film's subtitles; one that is there costs nothing."""
+        attrs = best["attributes"]
+        file_id = attrs["files"][0]["file_id"]
+        existing = self.store.find(session.source.media_key, fileId=file_id)
+        if existing:
+            return existing
+        data, meta = await self.os.download(file_id)
+        text = decode_bytes(data, lang)
+        cues = parse_cues(text)
+        release = (attrs.get("release") or attrs["files"][0].get("file_name") or "").strip()
+        return self.store.add(
+            session.source.media_key, lang, release[:80] or "OpenSubtitles", "opensubtitles", cues,
+            extra={"fileId": file_id, "hashMatch": bool(attrs.get("moviehash_match")),
+                   "remaining": meta.get("remaining")}, raw=text,
+        )
+
+    async def addon_subtitles(self, session: Optional[MediaSession] = None) -> list[dict]:
         """Subtitles the add-ons offer for the open film, found by its id and file hash."""
-        session = self._require_session()
-        src = session.source
+        src = (session or self._require_session()).source
         if not src.content_id:
             return []
         # Each carries a `key`; a track made from it has the same one, so the page sees which
@@ -1238,37 +1431,46 @@ class Controller:
 
     async def translate_subtitle(self, source: dict, lang: str) -> None:
         """Runs in the background (see the API). Everyone sees one notice that follows the steps;
-        the translation then joins everyone's subtitle list."""
+        the translation then joins everyone's subtitle list. It belongs to its film: when the room
+        opens another one meanwhile, it finishes quietly (it is paid for) and is there next time."""
         session = self.session
-        key = session.source.media_key
+        key, title = session.source.media_key, session.source.title
+        memo_key = (key, source["id"], lang, cfg.ai_label)
+        memo = self.unfinished.setdefault(memo_key, translate.Memo())
+
+        async def tell(status: str, level: str = "info", **params) -> None:
+            if self.session is not None and self.session.source.media_key == key:
+                await self.status(status, level, lang=lang, **params)
+
         try:
             model = translate.model_for(cfg)
+            kind = "MT" if cfg.ai_service else "AI"  # machine translation or a language model
+            label, model_name = f"{kind} · {cfg.ai_label}", cfg.ai_model  # the settings may change meanwhile
             cues = self.store.cues(key, source["id"])
 
             async def progress(done: int, total: int) -> None:
-                await self.status("translating", lang=lang, done=done, total=total)
+                await tell("translating", done=done, total=total)
 
             await progress(0, 0)
             result = await translate.translate(
-                model, cues, source["lang"], lang, title=session.source.title,
-                brief=self.briefs.get((key, source["id"])), progress=progress)
+                model, cues, source["lang"], lang, title=title,
+                brief=self.briefs.get((key, source["id"])), progress=progress, memo=memo)
+            self.unfinished.pop(memo_key, None)
             if result.brief:
                 self.briefs[(key, source["id"])] = result.brief
-            if session is not self.session:
-                return  # the film was closed meanwhile
-            kind = "MT" if cfg.ai_service else "AI"  # machine translation or a language model
-            track = self.store.add(key, lang, f"{kind} · {cfg.ai_label}", "ai", result.cues,
-                                   extra={"fromTrack": source["id"], "model": cfg.ai_model})
-            await self.broadcast_tracks()
-            await self.status("translated", lang=lang, track=track["id"], label=track["label"], missing=result.missing)
+            track = self.store.add(key, lang, label, "ai", result.cues,
+                                   extra={"fromTrack": source["id"], "model": model_name})
+            if self.session is not None and self.session.source.media_key == key:
+                await self.broadcast_tracks()
+            await tell("translated", track=track["id"], label=track["label"], missing=result.missing)
         except translate.TranslateError as exc:
             log.warning("translation failed: %s", exc)
-            await self.status("translate_failed", "error", lang=lang, code=exc.code, detail=str(exc)[:200])
+            await tell("translate_failed", "error", code=exc.code, detail=str(exc)[:200])
         except Exception as exc:  # keep the room usable whatever happened
             log.exception("translation failed")
-            await self.status("translate_failed", "error", lang=lang, code="ai_error", detail=str(exc)[:200])
+            await tell("translate_failed", "error", code="ai_error", detail=str(exc)[:200])
         finally:
-            self.translating = None
+            self.translating.pop(key, None)
 
     # ---- subtitle-to-subtitle alignment (server/align.py) ----
     def aligned_track(self, source_id: str, reference_id: str) -> Optional[dict]:
@@ -1278,32 +1480,53 @@ class Controller:
         return self.store.find(self.session.source.media_key, source="aligned", fromTrack=source_id,
                                reference=reference_id)
 
-    async def align_subtitle(self, source: dict, reference: dict) -> dict:
-        """Fits `source` onto `reference` in a worker thread; the result joins everyone's list as
-        a new subtitle. Everyone sees one notice for it. Raises align.AlignError."""
+    def has_sound(self) -> bool:
+        """The film's sound may be listened to (speech.py reads the whole file): a file on this
+        computer, or a torrent. That a torrent is all here is asked when it starts."""
+        session = self.session
+        return session is not None and bool(session.audio) and session.source.kind in ("file", "torrent")
+
+    async def _speech(self, session: MediaSession) -> list:
+        """When people speak in the film. Kept for the next subtitle of the same film."""
+        audio = session.audio
+        key = (session.source.media_key, audio["index"])
+        if self.sound[0] != key:
+            if session.source.kind == "torrent" and not await self._torrent_complete(session):
+                raise align.AlignError("the torrent is not all here yet", "align_not_ready")
+            spans = await speech.listen(cfg, session.source.url, audio, lambda: session is self.session)
+            self.sound = (key, spans)
+        return self.sound[1]
+
+    async def align_subtitle(self, source: dict, reference: Optional[dict]) -> dict:
+        """Fits `source` onto `reference` (None: the film's sound) in a worker thread; the result
+        joins everyone's list as a new subtitle. Everyone sees one notice for it. Raises
+        align.AlignError."""
         session = self.session
         key = session.source.media_key
-        about = {"lang": source["lang"], "label": source["label"]}
+        about = {"lang": source["lang"], "label": source["label"], "sound": reference is None}
         self.aligning = source["id"]
         try:
             await self.status("aligning", **about)
-            ref_cues = self.store.cues(key, reference["id"])
             cues = self.store.cues(key, source["id"])
-            result = await asyncio.to_thread(align.align, ref_cues, cues)
+            if reference is None:
+                result = await asyncio.to_thread(align.align_to_sound, await self._speech(session), cues)
+            else:
+                result = await asyncio.to_thread(align.align, self.store.cues(key, reference["id"]), cues)
             summary = result.summary()
-            log.info("aligned %s to %s: %s", source["id"], reference["id"], summary)
-            if result.score < align.MIN_SCORE:
+            log.info("aligned %s to %s: %s", source["id"], reference["id"] if reference else "the sound", summary)
+            if reference is not None and result.score < align.MIN_SCORE:
                 raise align.AlignError(f"confidence {result.score:.2f}", "align_unsure")
             if session is not self.session:
                 raise align.AlignError("the film was closed", "no_media")
             track = self.store.add(key, source["lang"], source["label"], "aligned", result.apply(cues),
-                                   extra={"fromTrack": source["id"], "reference": reference["id"],
+                                   extra={"fromTrack": source["id"], "reference": reference["id"] if reference else SOUND,
                                           "alignment": summary})
             await self.broadcast_tracks()
             await self.status("aligned", **about, track=track["id"], **{k: summary[k] for k in
                                                                        ("shift", "fps", "scale", "segments", "score")})
             return track
         except align.AlignError as exc:
+            log.info("%s was not aligned: %s", source["id"], exc)
             await self.status("align_failed", "error", **about, code=exc.code)
             raise
         except Exception as exc:  # keep the room usable whatever happened
@@ -1314,20 +1537,22 @@ class Controller:
             self.aligning = None
 
     async def add_addon_subtitle(self, ref: str) -> dict:
-        session = self._require_session()
+        track = await self.take_addon_subtitle(self._require_session(), ref)
+        await self.broadcast_tracks()
+        return {**track, "key": subtitle_key(track["url"])}
+
+    async def take_addon_subtitle(self, session: MediaSession, ref: str) -> dict:
         item = self.addons.lookup(ref)
         if not item or item.get("kind") != "subtitle":
             raise HTTPException(404, detail="unknown_subtitle")
         existing = self.store.find(session.source.media_key, url=item["url"])
         if existing:
-            return {**existing, "key": subtitle_key(item["url"])}
+            return existing
         data = await self.addons.download(item["url"], MAX_SUBTITLE_BYTES)
         text = decode_bytes(data, item["lang"])
         cues = parse_cues(text)
-        track = self.store.add(session.source.media_key, item["lang"], item.get("label") or item["addon"], "addon", cues,
-                               extra={"url": item["url"]}, raw=text)
-        await self.broadcast_tracks()
-        return {**track, "key": subtitle_key(item["url"])}
+        return self.store.add(session.source.media_key, item["lang"], item.get("label") or item["addon"], "addon", cues,
+                              extra={"url": item["url"]}, raw=text)
 
     # ---- background loops ---------------------------------------------------------------
     async def progress_loop(self) -> None:
@@ -1349,6 +1574,7 @@ class Controller:
             await self.broadcast_state()
             if session is not self.session or session.stream is None:
                 return
+            await self.plan_auto_next(session)
         self.note_position()
         progress = session.progress()
         if progress != self.last_progress:
@@ -1399,6 +1625,11 @@ class Controller:
             await self.room.broadcast(self.room.screen_msg())
         await self.stop_empty_room()
         self.awake.watch(self.room.playing, any(c.joined for c in self.room.clients.values()))
+        for viewer, gone in self.attendance.due():
+            await self.tell_viewers({"type": "status", "key": "viewer_lost" if gone.lost else "viewer_left",
+                                     "level": "info", "params": {"name": gone.name}})
+            if gone.lost and cfg.drop_wait == "wait":
+                await self.wait_for_lost(viewer, gone)
         if cfg.buffer_wait == "skip":
             for client in self.room.expired_buffering():
                 log.info("ignoring buffering client %s", client.name)
@@ -1635,6 +1866,9 @@ async def lifespan(_app: FastAPI):
     ctl.note_position(flush=True)
     ctl.thumbs.stop()
     ctl._cancel_restart()
+    ctl.autosubs.stop()
+    if ctl.auto_task is not None:
+        ctl.auto_task.cancel()
     if ctl.open_task is not None and not ctl.open_task.done():
         ctl.open_task.cancel()
     encoder_check.cancel()
@@ -1889,9 +2123,10 @@ async def api_status(request: Request):
             "enabled": cfg.ai_enabled,
             "allowed": can_translate(request),
             "provider": cfg.ai_label,
-            "busy": ctl.translating,
+            "busy": ctl.translating.get(ctl.session.source.media_key) if ctl.session is not None else None,
         },
         "canAlign": can_translate(request),
+        "canAlignSound": can_translate(request) and ctl.has_sound(),
     }
 
 
@@ -1924,6 +2159,8 @@ async def api_media_open(body: OpenBody, request: Request):
             raise HTTPException(404, detail="unknown_stream")
     if not path and body.torrent is None and stream is None:
         raise HTTPException(400, detail="nothing_to_open")
+    ctl.auto_run = 0
+    await ctl.stop_auto_next()
     if ctl.opening:
         await ctl.cancel_open()  # the latest choice wins: no waiting for one that may never open
     torrent = body.torrent.model_dump() if body.torrent else None
@@ -1948,11 +2185,17 @@ async def api_media_next(body: NextBody, request: Request):
         raise HTTPException(403, detail="local_files_host_only")
     if item["kind"] == "library" and not is_trusted(request):
         raise HTTPException(403, detail="library_not_allowed")
+    ctl.auto_run = 0
+    await ctl.stop_auto_next()
     if ctl.opening:
         await ctl.cancel_open()
         if ctl.next_item is not item:  # that film did open, or the room was closed meanwhile
             raise HTTPException(409, detail="next_moved")
-    ctl.open_next()
+    if cfg.next_episode == "auto":  # chosen to run on: this one starts by itself, too
+        ctl.auto_task = asyncio.create_task(ctl._open_next_and_play())
+        await asyncio.sleep(0)  # so that a second click finds it opening
+    else:
+        ctl.open_next()
     return {"ok": True}
 
 
@@ -2128,6 +2371,9 @@ class SettingsBody(BaseModel):
     quality: Literal[CHOICES["quality"]]
     qualityMbps: float = Field(ge=1, le=200)
     bufferWait: Literal[CHOICES["bufferWait"]] = "wait"
+    dropWait: Literal[CHOICES["dropWait"]] = "go"
+    nextEpisode: Literal[CHOICES["nextEpisode"]] = "ask"
+    autoSubs: Literal[CHOICES["autoSubs"]] = "off"
     libraryDirs: list[str] = Field(max_length=50)
     mediaControl: Literal[CHOICES["mediaControl"]]
     port: int = Field(ge=1024, le=65535)
@@ -2269,7 +2515,8 @@ async def api_settings(request: Request):
         # what runs now: for the locked choices, the value from .env
         "current": {
             "connection": cfg.connection, "maxCopyKbps": cfg.max_copy_kbps, "transcodeKbps": cfg.transcode_kbps,
-            "bufferWait": cfg.buffer_wait,
+            "bufferWait": cfg.buffer_wait, "dropWait": cfg.drop_wait, "nextEpisode": cfg.next_episode,
+            "autoSubs": cfg.auto_subs,
             "libraryDirs": [str(d) for d in cfg.library_dirs], "mediaControl": cfg.media_control,
             "port": cfg.port, "torrentUploadLimit": cfg.torrent_upload_limit, "iceServers": cfg.ice_servers,
             "osApiKey": cfg.os_api_key, "osUsername": cfg.os_username,
@@ -2783,32 +3030,38 @@ async def api_translate(body: TranslateBody, request: Request):
     done = ctl.ai_translation(source["id"], lang)
     if done is not None:
         return {"track": done["id"], "cached": True}
-    if ctl.translating:
+    film = ctl.session.source.media_key
+    if film in ctl.translating:
         raise HTTPException(409, detail="ai_busy")
-    ctl.translating = lang  # before the task starts: a second click finds it busy
-    asyncio.create_task(ctl.translate_subtitle(source, lang))
+    ctl.translating[film] = lang  # before the task starts: a second click finds it busy
+    task = asyncio.create_task(ctl.translate_subtitle(source, lang))
+    ctl._relays.add(task)  # asyncio keeps only a weak reference to a task
+    task.add_done_callback(ctl._relays.discard)
     return {"ok": True}
 
 
 class AlignBody(BaseModel):
-    reference: str = Field(max_length=20)  # the subtitle that fits the film
+    reference: str = Field(max_length=20)  # the subtitle that fits the film, or "sound"
 
 
 @app.post("/api/subtitles/{track_id}/align")
 async def api_subtitle_align(track_id: str, body: AlignBody, request: Request):
-    """Aligns a subtitle of the open film to another one (server/align.py) and stores the result
-    as a new subtitle for everyone. Who may: like starting a translation (can_translate)."""
+    """Aligns a subtitle of the open film to another one, or to the film's sound ("sound"), and
+    stores the result as a new subtitle for everyone (server/align.py). Who may: like starting a
+    translation (can_translate)."""
     if not can_translate(request):
         raise HTTPException(403, detail="align_trusted_only")
     if ctl.session is None:
         raise HTTPException(409, detail="no_media")
     tracks = {t["id"]: t for t in ctl.tracks()}
     source, reference = tracks.get(track_id), tracks.get(body.reference)
-    if source is None or reference is None:
+    if source is None or (reference is None and body.reference != SOUND):
         raise HTTPException(404, detail="unknown_subtitle")
-    if source["id"] == reference["id"]:
+    if reference is None and not ctl.has_sound():
+        raise HTTPException(400, detail="align_no_sound")
+    if reference is not None and source["id"] == reference["id"]:
         raise HTTPException(400, detail="align_same")
-    done = ctl.aligned_track(source["id"], reference["id"])
+    done = ctl.aligned_track(source["id"], body.reference)
     if done is not None:
         return {"track": done["id"], "cached": True, "alignment": done.get("alignment")}
     if ctl.aligning:
@@ -2816,7 +3069,7 @@ async def api_subtitle_align(track_id: str, body: AlignBody, request: Request):
     try:
         track = await ctl.align_subtitle(source, reference)
     except align.AlignError as exc:
-        raise HTTPException(422 if exc.code == "align_unsure" else 400, detail=exc.code) from None
+        raise HTTPException(422 if exc.code.startswith("align_unsure") else 400, detail=exc.code) from None
     return {"track": track["id"], "cached": False, "alignment": track["alignment"]}
 
 
@@ -2923,6 +3176,9 @@ async def api_subtitle_delete(track_id: str, request: Request):
 
 
 # ---- WebSocket ---------------------------------------------------------------------------------
+PAGE_CLOSED = {1000, 1001, 1005}  # how a browser ends the connection of a page that is closed or reloaded
+
+
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     if not authorized(ws):
@@ -2954,6 +3210,7 @@ async def ws_endpoint(ws: WebSocket):
     if ctl.room.is_trusted(client):
         await client.send(ctl.gate_msg())
     await ctl.room.broadcast(ctl.room.members_msg())
+    how = "lost"
     try:
         while True:
             raw = await ws.receive_text()
@@ -2965,8 +3222,8 @@ async def ws_endpoint(ws: WebSocket):
                 continue
             if isinstance(msg, dict):
                 await ctl.handle(client, msg)
-    except WebSocketDisconnect:
-        pass
+    except WebSocketDisconnect as exc:
+        how = "left" if exc.code in PAGE_CLOSED else "lost"
     except Exception:
         # A viewer that vanished (browser closed, network gone) often first fails a send to
         # it; the socket is then marked closed and receiving raises a RuntimeError, not
@@ -2975,4 +3232,4 @@ async def ws_endpoint(ws: WebSocket):
             log.exception("websocket error")
     finally:
         with anyio.move_on_after(5, shield=True):
-            await ctl.leave(client)
+            await ctl.leave(client, how)

@@ -176,6 +176,9 @@ Most of these are on the settings page. `.env` is for developers and for the res
 | `LIBRARY_DIRS` | – | Film folders, separated by `;` (e.g. `D:\Films;E:\Series`): their videos are listed under "Film folder" for the host and admins |
 | `MEDIA_CONTROL` | everyone | `trusted` = only the host and admins open and close films |
 | `BUFFER_WAIT` | wait | `skip` = optional **60 s rule** (let the room move on after 20 s and ignore stalls for 60 s) |
+| `DROP_WAIT` | go | `wait` = the film waits for a viewer whose connection drops |
+| `NEXT_EPISODE` | ask | `auto` = the next episode opens and starts by itself after a countdown |
+| `AUTO_SUBS` | off | `find` = look for missing subtitles source by source; `translate` = translate when none is found |
 | `ADDONS_ENABLED` | 0 | 1 = load add-ons (none by default, no catalog wall; also a switch in Settings → Advanced, effective at once). Upgrading with hand-added add-ons keeps them on |
 | `ADDONS_BUILTIN` | 1 | With add-ons on: 0 = without the built-in add-ons (Cinemeta, Public Domain Movies), only the ones added by hand |
 | `ADDONS_STREMIO` | 0 | 1 = at start, while no add-on has been added by hand, import the ones installed in Stremio on this computer |
