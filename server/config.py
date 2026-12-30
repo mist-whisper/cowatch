@@ -116,6 +116,10 @@ CHOICES = {
     "addons": ("off", "on"),  # plug-ins load only when the host turns them on (settings → advanced)
     "tunnel": ("off", "on"),  # the host's own Cloudflare Tunnel as a second door (server/tunnel.py)
     "tunnelProtocol": ("auto", "quic", "http2"),
+    # Which door the share link is written for (the connection button). "" = the default:
+    # Tunnel when configured, else the Tailscale/http door. Switching only rewrites the
+    # link; it never closes a door and never restarts the server.
+    "shareEntrance": ("", "tunnel", "funnel", "serve", "http"),
 }
 DEFAULTS = {
     # funnel: link open to the internet · serve: friends with Tailscale · http: plain links.
@@ -153,6 +157,7 @@ DEFAULTS = {
     "tunnelHostname": "",  # the public hostname on the host's own Cloudflare tunnel
     "tunnelToken": "",  # empty: Co-Watch only writes the link, their cloudflared service runs it
     "tunnelProtocol": "auto",
+    "shareEntrance": "",
 }
 ENV_NAMES = {
     "connection": ("TAILSCALE_SERVE", "TAILSCALE_FUNNEL"),

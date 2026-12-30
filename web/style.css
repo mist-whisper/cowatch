@@ -1490,3 +1490,54 @@ button.big { font-size: 15px; font-weight: 500; padding: 9px 14px; }
    inside stageWrap and chatDock is stageWrap's only sibling. While the dock
    column is open the quick strip below the stage would duplicate its form. */
 .watch.docked .chat-strip { display: none; }
+
+/* ---- zh.20 preview.3: connection button at the end of the tab row ----
+   The share tab is gone. The button carries the chosen door's status light and
+   opens a right-aligned popover under itself: entrance choice, one link, QR.
+   The panel must not clip the popover, so it no longer hides overflow. */
+.panel { overflow: visible; }
+.conn-wrap { position: relative; flex: none; }
+.conn-btn { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.conn-btn .light { width: 8px; height: 8px; }
+.conn-pop {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 40;
+  width: min(390px, calc(100vw - 24px));
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .55); padding: 14px;
+}
+.conn-pop[hidden] { display: none !important; }
+.conn-pop .share-card { display: block; }
+.conn-pop .share-card[hidden], .conn-pop .audience-share[hidden] { display: none !important; }
+.conn-pop h2 { margin: 0; font-size: 16px; }
+.conn-pop .qr-wrap { margin-top: 10px; }
+.entrance-list { display: grid; margin: 4px 0 8px; }
+.entrance-list .choice { padding: 7px 8px; border-radius: 10px; }
+.entrance-list .choice:has(input:checked) { background: rgba(76, 154, 255, .12); }
+.entrance-list .choice.unavailable { opacity: .55; cursor: default; }
+.conn-pop .inline-form { display: flex; gap: 8px; }
+.conn-pop .inline-form input { flex: 1; min-width: 0; }
+.conn-pop .inline-form button { flex: none; }
+@media (max-width: 640px) and (orientation: portrait) {
+  .panel-head { padding: 8px; gap: 4px; }
+  .panel-tabs { gap: 2px; }
+  .panel-tab { padding: 7px 9px; font-size: 13.5px; }
+  #panelToggle { padding: 7px 6px; font-size: 13px; }
+  .conn-btn { padding: 7px 10px; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  /* The tab row stays one row: tabs scroll, collapse and connection stay put. */
+  .panel-head { flex-wrap: nowrap; }
+  .panel-tabs { order: 0; flex: 1 1 auto; justify-content: flex-start; }
+  #panelToggle { order: 1; }
+  .conn-wrap { order: 2; }
+}
+.conn-pop .ts-status { flex-wrap: nowrap; align-items: flex-start; }
+.conn-pop .ts-status .light { margin-top: 5px; }
+@media (max-width: 640px) {
+  .conn-pop #copyLink, .conn-pop #audienceCopy { width: auto; padding: 9px 16px; }
+}
+@media (max-width: 640px) and (orientation: portrait) {
+  .conn-pop { padding: 12px; }
+  .entrance-list .choice { padding: 5px 8px; }
+  .entrance-list .choice.unavailable small { display: none; }
+}

@@ -2157,13 +2157,26 @@ def friend_link() -> Optional[str]:
     return re.sub(r"([?&]k=)[^&]*", r"\g<1>" + ctl.gate.current_key, link)
 
 
+ENTRANCES = ("tunnel", "funnel", "serve", "http")
+
+
 def share_links() -> dict:
-    """The doors friends can come through, Tunnel first when the host set one up: it is the
-    faster link, Funnel stays as the fallback that needs no setup of theirs."""
+    """The doors friends can come through and the one the share link is written for.
+
+    Tunnel and the configured Tailscale/http door are open at the same time; the other
+    Tailscale modes are not running, so they are listed as unavailable instead of being
+    offered as links that would not work. The host's pick (settings.json shareEntrance)
+    only decides which link is written: switching it closes no door, moves nobody who is
+    already in, and never restarts the server. Only the chosen link leaves here, so the
+    page cannot show two live links at once."""
     key = ctl.gate.current_key
-    tunnel_url = tunnel.tunnel_link(cfg.tunnel_hostname, key) if cfg.tunnel_configured else None
-    funnel_url = friend_link()
-    return {"primary": tunnel_url or funnel_url, "tunnel": tunnel_url, "funnel": funnel_url}
+    links = {"tunnel": tunnel.tunnel_link(cfg.tunnel_hostname, key) if cfg.tunnel_configured else None,
+             cfg.connection: friend_link()}
+    entrances = [{"id": name, "available": bool(links.get(name))} for name in ENTRANCES]
+    picked = load_saved(cfg.data_dir)["shareEntrance"]
+    if not links.get(picked):
+        picked = "tunnel" if links.get("tunnel") else cfg.connection
+    return {"primary": links.get(picked), "entrance": picked, "entrances": entrances}
 
 
 def restart_soon() -> bool:
@@ -2415,19 +2428,15 @@ async def api_settings_pick_folder(body: PickBody, request: Request):
         raise HTTPException(409 if exc.code == "picker_busy" else 501, detail=exc.code) from None
 
 
-@app.get("/api/share")
-async def api_share(request: Request):
-    """The links and what stands in their way: Tailscale missing, off, logged out, or Funnel
-    waiting for the tailnet's consent."""
-    require_local(request)
+async def share_payload() -> dict:
     share = launcher.share_state() if launcher is not None else {"state": "unknown"}
     links = share_links()
     return {
         "connection": cfg.connection,
         "localLink": local_link(cfg.port, ctl.gate.current_key),
         "friendLink": links["primary"],
-        "tunnelLink": links["tunnel"],
-        "funnelLink": links["funnel"],
+        "entrance": links["entrance"],
+        "entrances": links["entrances"],
         "tunnel": tunnel_connector.public(),
         "share": share,
         "tailscale": await asyncio.to_thread(tailscale.status, tailscale.exe(cfg.tailscale_exe))
@@ -2436,6 +2445,31 @@ async def api_share(request: Request):
         "gate": ctl.gate.public(),
         "setupOpen": onboarding.should_open(cfg.data_dir, launcher is not None),
     }
+
+
+@app.get("/api/share")
+async def api_share(request: Request):
+    """The chosen door's link and what stands in its way: Tailscale missing, off, logged
+    out, or Funnel waiting for the tailnet's consent."""
+    require_local(request)
+    return await share_payload()
+
+
+class EntranceBody(BaseModel):
+    entrance: Literal["tunnel", "funnel", "serve", "http"]
+
+
+@app.post("/api/share/entrance")
+async def api_share_entrance(body: EntranceBody, request: Request):
+    """The host picks which door new share links are written for. This only rewrites the
+    link: no door closes, nobody already in moves, and the server does not restart (the
+    settings page's save, which restarts, is not involved)."""
+    require_local(request)
+    available = {e["id"] for e in share_links()["entrances"] if e["available"]}
+    if body.entrance not in available:
+        raise HTTPException(409, detail="entrance_unavailable")
+    save_saved(cfg.data_dir, {**load_saved(cfg.data_dir), "shareEntrance": body.entrance})
+    return await share_payload()
 
 
 # ---- the first-run setup wizard (onboarding.py) -------------------------------------------------

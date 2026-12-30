@@ -92,13 +92,53 @@ def test_settings_round_trip_keeps_token_secret(data):
 
 def test_share_links_put_tunnel_first(data, monkeypatch):
     monkeypatch.setattr(main, "cfg", dataclasses.replace(
-        main.cfg, data_dir=data, tunnel_enabled=True, tunnel_hostname="watch.example.com"))
+        main.cfg, data_dir=data, tunnel_enabled=True, tunnel_hostname="watch.example.com",
+        tailscale_funnel=True))
     monkeypatch.setattr(main, "launcher", type("L", (), {"friend_link": "https://pc.tail1234.ts.net/?k=old"})())
     links = main.share_links()
-    assert links["tunnel"].startswith("https://watch.example.com/?k=")
-    assert links["primary"] == links["tunnel"]
-    assert links["funnel"].startswith("https://pc.tail1234.ts.net/?k=")
-    assert "old" not in links["funnel"]  # the live key, not the launcher's stale one
+    assert links["entrance"] == "tunnel"  # the default pick
+    assert links["primary"].startswith("https://watch.example.com/?k=")
+    # Only the chosen link leaves the server: the page cannot show two live links.
+    assert "tail1234" not in json.dumps(links)
+    assert {e["id"]: e["available"] for e in links["entrances"]} == {
+        "tunnel": True, "funnel": True, "serve": False, "http": False}
+
+
+def test_entrance_pick_persists_and_never_restarts(data, monkeypatch):
+    monkeypatch.setattr(main, "cfg", dataclasses.replace(
+        main.cfg, data_dir=data, tunnel_enabled=True, tunnel_hostname="watch.example.com",
+        tailscale_funnel=True))
+    restarts = []
+    launcher = type("L", (), {"friend_link": "https://pc.tail1234.ts.net/?k=old",
+                              "share_state": lambda self: {"state": "ok"},
+                              "restart": lambda self: restarts.append(1)})()
+    monkeypatch.setattr(main, "launcher", launcher)
+    with TestClient(app, **HOST) as client:
+        res = client.post("/api/share/entrance", json={"entrance": "funnel"})
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["entrance"] == "funnel"
+        assert body["friendLink"].startswith("https://pc.tail1234.ts.net/?k=")
+        assert "old" not in body["friendLink"]  # the live key, not the launcher's stale one
+        assert "watch.example.com" not in json.dumps(body)  # still only one link
+        assert load_saved(data)["shareEntrance"] == "funnel"  # remembered across restarts
+        assert main.share_links()["entrance"] == "funnel"
+        # A door that is not running cannot be picked, and nothing restarts either way.
+        res = client.post("/api/share/entrance", json={"entrance": "serve"})
+        assert res.status_code == 409 and res.json()["detail"] == "entrance_unavailable"
+        assert load_saved(data)["shareEntrance"] == "funnel"
+    assert restarts == []  # switching doors never restarts the server
+
+
+def test_viewer_cannot_pick_the_entrance(data, monkeypatch):
+    monkeypatch.setattr(main, "cfg", dataclasses.replace(
+        main.cfg, data_dir=data, tunnel_enabled=True, tunnel_hostname="watch.example.com",
+        tunnel_token=""))
+    with TestClient(app, base_url="https://watch.example.com", cookies={"cw_key": KEY},
+                    client=("127.0.0.1", 5),
+                    headers={"cf-connecting-ip": "203.0.113.9"}) as client:
+        assert client.post("/api/share/entrance", json={"entrance": "tunnel"}).status_code == 403
+        assert client.get("/api/share").status_code == 403
 
 
 def test_tunnel_guest_is_not_local_and_not_in_funnel_budget(monkeypatch):

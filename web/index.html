@@ -257,49 +257,64 @@
         <nav class="panel-tabs" role="tablist">
           <button type="button" class="panel-tab" data-panel="pick" data-i18n="panel_pick"></button>
           <button type="button" class="panel-tab" data-panel="subs" data-i18n="panel_subs"></button>
-          <button type="button" class="panel-tab" data-panel="share" data-i18n="panel_share"></button>
           <button type="button" class="panel-tab" data-panel="members" data-i18n="panel_members"></button>
           <button type="button" class="panel-tab" data-panel="chat" data-i18n="panel_chat"></button>
         </nav>
         <button type="button" id="panelToggle" class="ghost" data-i18n="panel_collapse"></button>
+        <div class="conn-wrap" id="connWrap">
+          <button type="button" id="connBtn" class="panel-tab conn-btn" aria-haspopup="true" aria-expanded="false">
+            <span class="light" id="connDot"></span><span data-i18n="panel_connection"></span>
+          </button>
+          <div class="conn-pop" id="connPop" hidden>
+            <section class="share-card" id="shareCard" hidden>
+              <div class="share-text">
+                <div class="share-head">
+                  <h2 data-i18n="panel_connection"></h2>
+                  <span class="share-head-btns">
+                    <button type="button" id="setupBtn" class="ghost" data-i18n="setup_open"></button>
+                    <button type="button" id="settingsBtn" class="ghost" data-i18n="settings_open"></button>
+                  </span>
+                </div>
+                <div class="entrance-list" id="entranceList" role="radiogroup"></div>
+                <div class="ts-status" id="tsStatus">
+                  <span class="light" id="tsLight"></span>
+                  <span id="tsText"></span>
+                  <a id="tsLink" class="ts-action" target="_blank" rel="noopener" hidden></a>
+                  <button type="button" id="tsOpen" class="ghost" data-i18n="ts_open" hidden></button>
+                  <button type="button" id="shareRetry" class="ghost" data-i18n="share_retry" hidden></button>
+                </div>
+                <p class="hint" id="tsHint" hidden></p>
+                <p class="hint update-note" id="updateNote" hidden></p>
+                <div class="inline-form" id="friendRow">
+                  <input id="friendLink" readonly aria-label="link" spellcheck="false">
+                  <button type="button" id="copyLink" class="primary" data-i18n="share_copy"></button>
+                  <button type="button" id="qrToggle" class="ghost" data-i18n="share_qr" aria-expanded="false"></button>
+                </div>
+                <p class="hint" id="shareHint"></p>
+                <p class="hint" data-i18n="conn_switch_hint"></p>
+                <p class="share-gate" id="shareGate"></p>
+              </div>
+              <div class="qr-wrap" id="qrWrap" hidden><canvas class="qr" id="qrCanvas" hidden></canvas></div>
+            </section>
+            <section class="audience-share" id="audienceShare" hidden>
+              <h2 data-i18n="panel_connection"></h2>
+              <p class="hint" id="audienceNow"></p>
+              <div class="inline-form">
+                <input id="audienceLink" readonly aria-label="link" spellcheck="false">
+                <button type="button" id="audienceCopy" class="primary" data-i18n="share_copy"></button>
+                <button type="button" id="audienceQrToggle" class="ghost" data-i18n="share_qr" aria-expanded="false"></button>
+              </div>
+              <div class="qr-wrap" id="audienceQrWrap" hidden><canvas class="qr" id="audienceQrCanvas"></canvas></div>
+            </section>
+            <div class="pwa-install pwa-share" id="pwaShare" hidden>
+              <span class="pwa-install-copy"></span>
+              <button type="button" class="ghost pwa-install-action" data-i18n="pwa_install_btn" hidden></button>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="panel-body" id="panelBody">
       <div class="panel-pane" data-pane="pick">
-      <section class="card wide share-card" id="shareCard" hidden>
-        <div class="share-text">
-          <div class="share-head">
-            <h2 data-i18n="panel_share"></h2>
-            <span class="share-head-btns">
-              <button type="button" id="setupBtn" class="ghost" data-i18n="setup_open"></button>
-              <button type="button" id="settingsBtn" class="ghost" data-i18n="settings_open"></button>
-            </span>
-          </div>
-          <div class="ts-status" id="tsStatus">
-            <span class="light" id="tsLight"></span>
-            <span id="tsText"></span>
-            <a id="tsLink" class="ts-action" target="_blank" rel="noopener" hidden></a>
-            <button type="button" id="tsOpen" class="ghost" data-i18n="ts_open" hidden></button>
-            <button type="button" id="shareRetry" class="ghost" data-i18n="share_retry" hidden></button>
-          </div>
-          <p class="hint" id="tsHint" hidden></p>
-          <p class="hint update-note" id="updateNote" hidden></p>
-          <p class="hint" id="tunnelStatus" hidden></p>
-          <div class="inline-form" id="friendRow">
-            <input id="friendLink" readonly aria-label="link" spellcheck="false">
-            <button type="button" id="copyLink" class="primary" data-i18n="share_copy"></button>
-          </div>
-          <div class="inline-form" id="backupRow" hidden>
-            <input id="backupLink" readonly aria-label="backup link" spellcheck="false">
-            <button type="button" id="copyBackup" class="ghost" data-i18n="share_copy"></button>
-          </div>
-          <p class="hint" id="backupHint" hidden></p>
-          <p class="share-gate" id="shareGate"></p>
-          <p class="hint" id="shareHint"></p>
-          <button type="button" id="qrToggle" class="ghost" data-i18n="share_qr" aria-expanded="false"></button>
-        </div>
-        <div class="qr-wrap" id="qrWrap" hidden><canvas class="qr" id="qrCanvas" hidden></canvas></div>
-      </section>
-
       <section class="card wide" id="browseCard" hidden>
         <div class="browse-head">
           <h2 data-i18n="panel_browse"></h2>
@@ -439,22 +454,6 @@
       </section>
       </div>
       <div class="panel-pane" data-pane="subs" hidden></div>
-      <div class="panel-pane" data-pane="share" hidden>
-        <section class="card wide audience-share" id="audienceShare" hidden>
-          <h2 data-i18n="panel_share"></h2>
-          <p class="hint" id="audienceNow"></p>
-          <div class="inline-form">
-            <input id="audienceLink" readonly aria-label="link" spellcheck="false">
-            <button type="button" id="audienceCopy" class="primary" data-i18n="share_copy"></button>
-          </div>
-          <button type="button" id="audienceQrToggle" class="ghost" data-i18n="share_qr" aria-expanded="false"></button>
-          <div class="qr-wrap" id="audienceQrWrap" hidden><canvas class="qr" id="audienceQrCanvas"></canvas></div>
-        </section>
-        <div class="pwa-install pwa-share" id="pwaShare" hidden>
-          <span class="pwa-install-copy"></span>
-          <button type="button" class="ghost pwa-install-action" data-i18n="pwa_install_btn" hidden></button>
-        </div>
-      </div>
       <div class="panel-pane" data-pane="members" hidden>
         <h3 data-i18n="members_pending" id="pendingHead" hidden></h3>
         <div id="pendingList"></div>
@@ -535,6 +534,7 @@
       <p class="hint gate-summary" id="gateSummary"></p>
       <fieldset data-key="connection" data-setgroup="room">
         <legend data-i18n="set_connection"></legend>
+        <p class="hint" data-i18n="set_connection_hint"></p>
         <label class="choice"><input type="radio" name="connection" value="funnel">
           <span><b data-i18n="conn_funnel"></b><small data-i18n="conn_funnel_hint"></small></span></label>
         <label class="choice"><input type="radio" name="connection" value="serve">
@@ -556,7 +556,6 @@
               <option value="auto">auto</option><option value="quic">quic</option><option value="http2">http2</option>
             </select></label>
           <p class="hint" data-i18n="tunnel_hint"></p>
-          <p class="hint" id="tunnelState"></p>
         </div>
       </fieldset>
       <div class="speed-test" id="speedTestBox">

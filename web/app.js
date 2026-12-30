@@ -54,13 +54,13 @@
     shareCard: $('#shareCard'), settingsBtn: $('#settingsBtn'), tsLight: $('#tsLight'), tsText: $('#tsText'),
     tsLink: $('#tsLink'), tsOpen: $('#tsOpen'), shareRetry: $('#shareRetry'), tsHint: $('#tsHint'),
     friendRow: $('#friendRow'), friendLink: $('#friendLink'), copyLink: $('#copyLink'), shareHint: $('#shareHint'),
-    tunnelStatus: $('#tunnelStatus'), backupRow: $('#backupRow'), backupLink: $('#backupLink'), copyBackup: $('#copyBackup'), backupHint: $('#backupHint'),
+    connBtn: $('#connBtn'), connDot: $('#connDot'), connPop: $('#connPop'), entranceList: $('#entranceList'),
     qrCanvas: $('#qrCanvas'), settingsOverlay: $('#settingsOverlay'), settingsForm: $('#settingsForm'),
     settingsClose: $('#settingsClose'), settingsCancel: $('#settingsCancel'), settingsSave: $('#settingsSave'),
     settingsWarn: $('#settingsWarn'), qualityMbps: $('#qualityMbps'), r2Fields: $('#r2Fields'), r2AccountId: $('#r2AccountId'), r2Bucket: $('#r2Bucket'), r2AccessKeyId: $('#r2AccessKeyId'), r2SecretAccessKey: $('#r2SecretAccessKey'), r2Prefix: $('#r2Prefix'), r2MaxMbps: $('#r2MaxMbps'), r2TestBtn: $('#r2TestBtn'), r2TestOut: $('#r2TestOut'), dirList: $('#dirList'), dirInput: $('#dirInput'),
     dirPick: $('#dirPick'), dirAdd: $('#dirAdd'), osApiKey: $('#osApiKey'), osUsername: $('#osUsername'),
     osPassword: $('#osPassword'), port: $('#port'), torrentUploadLimit: $('#torrentUploadLimit'),
-    iceServers: $('#iceServers'), tunnelEnabled: $('#tunnelEnabled'), tunnelFields: $('#tunnelFields'), tunnelHostname: $('#tunnelHostname'), tunnelToken: $('#tunnelToken'), tunnelProtocol: $('#tunnelProtocol'), tunnelState: $('#tunnelState'), newKeyBtn: $('#newKeyBtn'), gateRemaining: $('#gateRemaining'), gateRenew: $('#gateRenew'), gateRevoke: $('#gateRevoke'),
+    iceServers: $('#iceServers'), tunnelEnabled: $('#tunnelEnabled'), tunnelFields: $('#tunnelFields'), tunnelHostname: $('#tunnelHostname'), tunnelToken: $('#tunnelToken'), tunnelProtocol: $('#tunnelProtocol'), newKeyBtn: $('#newKeyBtn'), gateRemaining: $('#gateRemaining'), gateRenew: $('#gateRenew'), gateRevoke: $('#gateRevoke'),
     storageInfo: $('#storageInfo'), storageClean: $('#storageClean'), dataDirPath: $('#dataDirPath'), cleanupPlayback: $('#cleanupPlayback'), cleanupSubs: $('#cleanupSubs'), cleanupReset: $('#cleanupReset'), cleanupRun: $('#cleanupRun'), audioField: $('#audioField'), audioSel: $('#audioSel'),
     stageWrap: $('#stageWrap'), miniBack: $('#miniBack'), miniClose: $('#miniClose'), pipBtn: $('#pipBtn'),
     awayMsg: $('#awayMsg'), pipReturn: $('#pipReturn'),
@@ -3514,11 +3514,52 @@
     return { light: 'warn', text: t('share_not_started'), retry: true }; // Tailscale came up after the start
   }
 
+  // The connection popover: which door new links are written for. Switching only
+  // rewrites the link (POST /api/share/entrance); no door closes, nobody already in
+  // moves, the server does not restart. Exactly one live link is ever shown.
+  function renderEntrances (d) {
+    el.entranceList.textContent = '';
+    for (const e of d.entrances || []) {
+      const label = document.createElement('label');
+      label.className = `choice entrance${e.available ? '' : ' unavailable'}`;
+      const radio = document.createElement('input');
+      radio.type = 'radio'; radio.name = 'entrance'; radio.value = e.id;
+      radio.checked = d.entrance === e.id;
+      radio.disabled = !e.available;
+      radio.addEventListener('change', async () => {
+        try { SH.data = await api('/api/share/entrance', { json: { entrance: e.id } }); }
+        catch (err) { toast(errorText(err), 'error'); }
+        renderShare();
+      });
+      const text = document.createElement('span');
+      const name = document.createElement('b');
+      name.textContent = t(`entrance_${e.id}`);
+      const hint = document.createElement('small');
+      hint.textContent = e.available
+        ? t(`entrance_${e.id}_hint`, { host: (d.tunnel || {}).hostname || '' })
+        : t(e.id === 'tunnel' ? 'entrance_unconfigured_tunnel' : 'entrance_not_enabled');
+      text.append(name, hint);
+      label.append(radio, text);
+      el.entranceList.appendChild(label);
+    }
+  }
+
   function renderShare () {
     const d = SH.data;
     if (!d) return;
-    const v = shareView(d);
+    renderEntrances(d);
+    // The status line speaks for the chosen door, not for Funnel by default.
+    let v;
+    if (d.entrance === 'tunnel') {
+      const state = ((d.tunnel || {}).state || 'off').replace('-', '_');
+      const light = state === 'connected' || state === 'link_only' ? 'ok'
+        : state === 'error' || state === 'missing' ? 'bad' : 'warn';
+      v = { light, text: t(`tunnel_state_${state}`) };
+    } else {
+      v = shareView(d);
+    }
     el.tsLight.className = `light ${v.light}`;
+    el.connDot.className = `light ${v.light}`;
     el.tsText.textContent = v.text;
     el.tsLink.hidden = !v.link;
     if (v.link) { el.tsLink.textContent = v.link[0]; el.tsLink.href = v.link[1]; }
@@ -3529,20 +3570,7 @@
     const link = d.friendLink || '';
     el.friendRow.hidden = !link;
     if (el.friendLink.value !== link) el.friendLink.value = link;
-    const tunnelOn = !!(d.tunnelLink && link === d.tunnelLink);
-    el.shareHint.textContent = link ? t(tunnelOn ? 'share_hint_tunnel' : `share_hint_${d.connection}`) : t('share_no_link');
-    const backup = tunnelOn && d.funnelLink && d.funnelLink !== link ? d.funnelLink : '';
-    el.backupRow.hidden = !backup;
-    el.backupHint.hidden = !backup;
-    if (backup) {
-      if (el.backupLink.value !== backup) el.backupLink.value = backup;
-      el.backupHint.textContent = t('share_funnel_backup');
-    }
-    const tun = d.tunnel || {};
-    el.tunnelStatus.hidden = !(tun.enabled && tun.hostname);
-    if (!el.tunnelStatus.hidden) {
-      el.tunnelStatus.textContent = `${t('share_tunnel_primary')} · ${t(`tunnel_state_${(tun.state || 'off').replace('-', '_')}`)}`;
-    }
+    el.shareHint.textContent = link ? t(`share_hint_${d.entrance}`) : t('share_no_link');
     const g = d.gate;
     el.shareGate.textContent = g ? t('share_gate', { room: t(g.roomType === 'short' ? 'room_short_short' : 'room_long_short'), approval: t(g.approval ? 'approval_state_on' : 'approval_state_off'), max: g.maxMembers }) : '';
     renderQr(link);
@@ -3570,11 +3598,6 @@
     }
   }
 
-  el.copyBackup.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(el.backupLink.value); }
-    catch { el.backupLink.select(); document.execCommand('copy'); }
-    toast(t('share_copied'));
-  });
   el.copyLink.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(el.friendLink.value);
@@ -3590,6 +3613,7 @@
     if (!el.audienceShare) return;
     el.audienceShare.hidden = S.isHost;
     if (S.isHost) return;
+    el.connDot.className = `light ${S.connected ? 'ok' : ''}`;
     el.audienceLink.value = S.shareLink || location.href;
     el.audienceNow.textContent = S.media
       ? t('share_now_playing', { title: S.media.title, at: fmtTime(filmTime()), total: fmtTime(S.media.duration || 0) })
@@ -3668,7 +3692,6 @@
     el.tunnelToken.value = '';
     el.tunnelToken.placeholder = v.hasTunnelToken ? t('tunnel_token_saved') : '';
     el.tunnelProtocol.value = pick('tunnelProtocol', cur.tunnelProtocol) || 'auto';
-    el.tunnelState.textContent = data.tunnel ? t(`tunnel_state_${(data.tunnel.state || 'off').replace('-', '_')}`) : '';
     renderTunnel();
     el.r2AccountId.value = pick('r2AccountId', cur.r2AccountId);
     el.r2Bucket.value = pick('r2Bucket', cur.r2Bucket);
@@ -4971,15 +4994,27 @@
   // The old bottom cards live in one panel under the stage: pick / subtitles /
   // share / people. Sections keep their ids, so every existing binding works.
   function showPanel (name) {
+    if (!document.querySelector(`.panel-pane[data-pane="${name}"]`)) name = 'pick';
     prefs.panelTab = name; savePrefs();
-    document.querySelectorAll('.panel-tab').forEach((b) => b.classList.toggle('on', b.dataset.panel === name));
+    document.querySelectorAll('.panel-tab[data-panel]').forEach((b) => b.classList.toggle('on', b.dataset.panel === name));
     document.querySelectorAll('.panel-pane').forEach((p) => { p.hidden = p.dataset.pane !== name; });
-    if (name === 'share') renderAudienceShare();
+  }
+  function setConnOpen (open) {
+    el.connPop.hidden = !open;
+    el.connBtn.setAttribute('aria-expanded', String(open));
+    el.connBtn.classList.toggle('on', open);
+    if (open) renderAudienceShare();
   }
   function initPanel () {
     const pane = (n) => document.querySelector(`.panel-pane[data-pane="${n}"]`);
-    pane('share').appendChild(el.shareCard);
     pane('subs').appendChild(el.subsCard);
+    el.connBtn.addEventListener('click', () => setConnOpen(el.connPop.hidden));
+    document.addEventListener('click', (e) => {
+      if (!el.connPop.hidden && !e.target.closest('#connWrap')) setConnOpen(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !el.connPop.hidden) setConnOpen(false);
+    });
     document.querySelectorAll('.panel-tab').forEach((b) =>
       b.addEventListener('click', () => { showPanel(b.dataset.panel); setPanelOpen(true); }));
     el.panelToggle.addEventListener('click', () => setPanelOpen(el.panelBody.hidden));
