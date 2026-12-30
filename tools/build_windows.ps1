@@ -116,6 +116,24 @@ Copy-Item (Join-Path $nodeDir "node.exe") $tools
 Copy-Item (Join-Path $nodeDir "LICENSE") (Join-Path $licenses "node-LICENSE.txt")
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $licenses "CoWatch-LICENSE.txt")
 
+Step "cloudflared"
+# The connector for the host's own Cloudflare Tunnel (server/tunnel.py), pinned and
+# hash-checked: a different binary than the one named here must never slip into the build.
+$cfVersion = "2026.12.2"
+$cfSha256 = "6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264"
+$cfExe = Join-Path $cache "cloudflared-$cfVersion-windows-amd64.exe"
+Fetch "https://github.com/cloudflare/cloudflared/releases/download/$cfVersion/cloudflared-windows-amd64.exe" $cfExe
+$cfHash = (Get-FileHash $cfExe -Algorithm SHA256).Hash.ToLower()
+if ($cfHash -ne $cfSha256) { throw "cloudflared $cfVersion hash $cfHash, expected $cfSha256" }
+Copy-Item $cfExe (Join-Path $tools "cloudflared.exe")
+$cfLicense = Join-Path $cache "cloudflared-$cfVersion-LICENSE"
+Fetch "https://raw.githubusercontent.com/cloudflare/cloudflared/$cfVersion/LICENSE" $cfLicense
+Copy-Item $cfLicense (Join-Path $licenses "cloudflared-LICENSE.txt")
+Set-Content (Join-Path $licenses "cloudflared-SOURCE.txt") -Encoding ascii -Value @(
+    "cloudflared.exe in tools\ is Cloudflare's official $cfVersion Windows build, under the Apache License 2.0.",
+    "Its source: https://github.com/cloudflare/cloudflared"
+)
+
 Step "Installer (Inno Setup)"
 $iscc = @(
     "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",

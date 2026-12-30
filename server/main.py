@@ -34,7 +34,7 @@ from starlette.websockets import WebSocketState
 
 from .addons import AddonError, AddonStore, episode_label, magnet, subtitle_key, subtitle_lang
 from .config import AI_PRESETS, CHOICES, get_settings, load_saved, locked_settings, new_access_key, save_saved
-from . import align, cleanup, episodes, filepicker, library, netpanel, onboarding, stremio, tailscale, translate, updates
+from . import align, cleanup, episodes, filepicker, library, netpanel, onboarding, stremio, tailscale, translate, tunnel, updates
 from .awake import KeepAwake
 from .version import VERSION
 from .positions import PositionStore
@@ -80,7 +80,8 @@ LANG_RE = re.compile(r"^[a-z]{2,3}(-[a-z]{2,4})?$")
 LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
 # Set by a reverse proxy in front of us. Tailscale Serve adds Tailscale-User-Login (and drops
 # forged copies) and X-Forwarded-For; any of them means the request came from someone else.
-PROXY_HEADERS = ("tailscale-user-login", "x-forwarded-for", "forwarded")
+PROXY_HEADERS = ("tailscale-user-login", "x-forwarded-for", "forwarded",
+                 "cf-connecting-ip", "cf-ray", "x-forwarded-host")  # Cloudflare Tunnel stamps these too
 
 cfg = get_settings()
 # Set by run.py: restarts the server with the saved settings and knows the friends' link.
@@ -238,6 +239,7 @@ class Controller:
             "iceServers": ice_servers(cfg.ice_servers),
             "screen": self.room.screen_msg(),
             "chat": list(self.room.chat),
+            "shareLink": share_links()["primary"],
             "forceMicOff": self.room.effective_force_mic(client),
             "forceCamOff": client.force_cam_off,
         }
@@ -762,9 +764,14 @@ class Controller:
     def remote_viewers(self) -> int:
         """Viewers who joined over Funnel; one per browser (`viewer` cookie), so that a page
         reconnecting before its old connection is gone does not count twice."""
-        if not cfg.tailscale_funnel or cfg.r2_enabled:
+        if not cfg.tailscale_funnel:
+            return 0
+        if cfg.r2_enabled and not (self.session is not None and self.session.r2_fallback()):
             return 0  # R2 carries the segments; viewers no longer share the relay
-        return len({c.viewer or c.id for c in self.room.clients.values() if c.joined and not c.host})
+        # Only Funnel's own viewers share its relay: Tunnel viewers (and R2's fallback
+        # landing on them) must not shrink the Funnel budget, nor the other way round.
+        return len({c.viewer or c.id for c in self.room.clients.values()
+                    if c.joined and not c.host and c.entrance == "funnel"})
 
     async def check_remote(self) -> None:
         session = self.session
@@ -1468,6 +1475,9 @@ def in_library(path: Path) -> bool:
 
 
 ctl = Controller()
+# The host's own Cloudflare Tunnel connector, when they gave Co-Watch the token (tunnel.py).
+tunnel_connector = tunnel.TunnelConnector(cfg.tunnel_enabled, cfg.tunnel_hostname,
+                                          cfg.tunnel_token, cfg.tunnel_protocol)
 update_check = updates.UpdateCheck(cfg.update_url)  # a newer release: the host's notice
 update_installer = updates.UpdateInstaller(cfg.data_dir, update_check)
 
@@ -1485,7 +1495,8 @@ def client_ip(conn) -> str:
     """Where a guest really connects from. Serve/Funnel proxy from loopback and add
     X-Forwarded-For; a plain loopback address tells guests apart from nobody, so it
     counts as unknown and the per-address limit simply does not apply."""
-    forwarded = conn.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    forwarded = (conn.headers.get("cf-connecting-ip", "").strip()
+                 or conn.headers.get("x-forwarded-for", "").split(",")[0].strip())
     if forwarded:
         return forwarded
     host = conn.client.host if conn.client else ""
@@ -1574,6 +1585,8 @@ class HideKey(logging.Filter):
     KEY = re.compile(r"([?&]k=)[^&\s\"]+")
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = self.KEY.sub(r"\1***", record.msg)
         if isinstance(record.args, tuple):
             record.args = tuple(self.KEY.sub(r"\1***", a) if isinstance(a, str) else a for a in record.args)
         return True
@@ -1604,6 +1617,7 @@ async def lifespan(_app: FastAPI):
             await ctl.addons.import_urls(await asyncio.to_thread(stremio.addon_urls))
         except StremioError as exc:
             log.info("Stremio add-ons were not imported: %s", exc)
+    tunnel_connector.start()
     ctl.tasks = [
         asyncio.create_task(ctl.progress_loop()),
         asyncio.create_task(ctl.watchdog_loop()),
@@ -1612,6 +1626,7 @@ async def lifespan(_app: FastAPI):
     if cfg.update_check:
         ctl.tasks.append(asyncio.create_task(update_check.loop(cfg.update_delay_s)))
     yield
+    tunnel_connector.stop()
     ctl.awake.hold(False)
     ctl.note_position(flush=True)
     ctl.thumbs.stop()
@@ -1690,11 +1705,17 @@ mimetypes.add_type("text/css", ".css")
 class FreshStaticFiles(StaticFiles):
     """Without Cache-Control, browsers reuse app.js for a while without asking, so after a
     `git pull` a normal refresh could still run the old client. `no-cache` makes them ask
-    every time; unchanged files answer with a quick 304."""
+    every time; unchanged files answer with a quick 304. The page's own addresses carry the
+    version (?v=0.4.1-zh.20): those never change under that address, so they may be kept
+    for good — which is also what lets a Cloudflare cache rule in front of the tunnel serve
+    them from the edge instead of asking this computer every time."""
 
     async def get_response(self, path: str, scope):
         response = await super().get_response(path, scope)
-        response.headers["Cache-Control"] = "no-cache"
+        query = scope.get("query_string", b"").decode("latin-1")
+        versioned = any(part.startswith("v=") and len(part) > 2 for part in query.split("&"))
+        response.headers["Cache-Control"] = (
+            "public, max-age=31536000, immutable" if versioned else "no-cache")
         return response
 
 
@@ -2083,6 +2104,10 @@ class SettingsBody(BaseModel):
     aiModel: str = Field("", max_length=120)
     aiTranslate: Literal[CHOICES["aiTranslate"]] = "trusted"
     addons: Literal[CHOICES["addons"]] = "off"
+    tunnel: Literal[CHOICES["tunnel"]] = "off"
+    tunnelHostname: str = Field("", max_length=253)
+    tunnelToken: Optional[str] = Field(None, max_length=1024)  # None keeps the saved one
+    tunnelProtocol: Literal[CHOICES["tunnelProtocol"]] = "auto"
 
 
 class R2Body(BaseModel):
@@ -2132,6 +2157,15 @@ def friend_link() -> Optional[str]:
     return re.sub(r"([?&]k=)[^&]*", r"\g<1>" + ctl.gate.current_key, link)
 
 
+def share_links() -> dict:
+    """The doors friends can come through, Tunnel first when the host set one up: it is the
+    faster link, Funnel stays as the fallback that needs no setup of theirs."""
+    key = ctl.gate.current_key
+    tunnel_url = tunnel.tunnel_link(cfg.tunnel_hostname, key) if cfg.tunnel_configured else None
+    funnel_url = friend_link()
+    return {"primary": tunnel_url or funnel_url, "tunnel": tunnel_url, "funnel": funnel_url}
+
+
 def restart_soon() -> bool:
     """Restarts after the answer has gone out. False when not started by run.py."""
     if launcher is None:
@@ -2174,9 +2208,10 @@ async def api_settings(request: Request):
     password = saved.pop("osPassword")
     ai_key = saved.pop("aiApiKey")
     r2_secret = saved.pop("r2SecretAccessKey")
+    tunnel_token = saved.pop("tunnelToken")
     return {
         "values": {**saved, "hasPassword": bool(password), "hasAiKey": bool(ai_key),
-                   "hasR2Secret": bool(r2_secret)},
+                   "hasR2Secret": bool(r2_secret), "hasTunnelToken": bool(tunnel_token)},
         "aiPresets": AI_PRESETS,
         "locked": locked_settings(),
         # what runs now: for the locked choices, the value from .env
@@ -2192,7 +2227,10 @@ async def api_settings(request: Request):
             "r2Bucket": cfg.r2_bucket, "r2AccessKeyId": cfg.r2_access_key_id,
             "r2Prefix": cfg.r2_prefix, "r2MaxMbps": cfg.r2_max_mbps,
             "addons": "on" if ctl.addons.enabled else "off",
+            "tunnel": "on" if cfg.tunnel_enabled else "off",
+            "tunnelHostname": cfg.tunnel_hostname, "tunnelProtocol": cfg.tunnel_protocol,
         },
+        "tunnel": tunnel_connector.public(),
         "keyLocked": "ACCESS_KEY" in os.environ,
         "gate": ctl.gate.public(),
         "canRestart": launcher is not None,
@@ -2225,6 +2263,17 @@ async def api_settings_save(body: SettingsBody, request: Request):
         values["aiApiKey"] = saved["aiApiKey"]
     if values["r2SecretAccessKey"] is None:
         values["r2SecretAccessKey"] = saved["r2SecretAccessKey"]
+    if values["tunnelToken"] is None:
+        values["tunnelToken"] = saved["tunnelToken"]
+    values["tunnelToken"] = values["tunnelToken"].strip()
+    hostname = tunnel.normalize_hostname(values["tunnelHostname"])
+    if values["tunnelHostname"].strip() and not hostname:
+        raise HTTPException(400, detail="tunnel_hostname_invalid")
+    if values["tunnel"] == "on" and not hostname:
+        raise HTTPException(400, detail="tunnel_hostname_invalid")
+    values["tunnelHostname"] = hostname
+    if values["tunnel"] == "off" and not hostname:
+        values["tunnelToken"] = ""  # clearing the fields forgets the token too
     if values["mediaDelivery"] == "local" and not any(
             values[key].strip() for key in ("r2AccountId", "r2Bucket", "r2AccessKeyId")):
         values["r2SecretAccessKey"] = ""  # clearing the fields forgets the secret too
@@ -2372,10 +2421,14 @@ async def api_share(request: Request):
     waiting for the tailnet's consent."""
     require_local(request)
     share = launcher.share_state() if launcher is not None else {"state": "unknown"}
+    links = share_links()
     return {
         "connection": cfg.connection,
         "localLink": local_link(cfg.port, ctl.gate.current_key),
-        "friendLink": friend_link(),
+        "friendLink": links["primary"],
+        "tunnelLink": links["tunnel"],
+        "funnelLink": links["funnel"],
+        "tunnel": tunnel_connector.public(),
         "share": share,
         "tailscale": await asyncio.to_thread(tailscale.status, tailscale.exe(cfg.tailscale_exe))
         if cfg.connection != "http" else None,
@@ -2819,7 +2872,8 @@ async def ws_endpoint(ws: WebSocket):
                 await asyncio.wait_for(old_client.ws.close(code=REPLACED_CLOSE), timeout=5)
             except Exception:
                 pass
-    client = ctl.room.add(ws, viewer, is_local(ws), ip)
+    client = ctl.room.add(ws, viewer, is_local(ws), ip,
+                          tunnel.entrance(ws.headers, ws.headers.get("host", ""), cfg.tunnel_hostname))
     ctl.gate.empty_since = None
     client.on_dead = lambda: ctl.drop_dead(client)
     await client.send(ctl.welcome(client))

@@ -44,12 +44,14 @@ def now_ms() -> float:
 
 
 class Client:
-    def __init__(self, ws: Optional[WebSocket], viewer: str = "", host: bool = False, ip: str = ""):
+    def __init__(self, ws: Optional[WebSocket], viewer: str = "", host: bool = False, ip: str = "",
+                 entrance: str = "other"):
         self.id = uuid.uuid4().hex[:8]
         self.ws = ws
         self.viewer = viewer  # this browser's cookie: unlike `id`, it survives reconnecting
         self.host = host  # the host at this computer (`main.is_local`)
         self.ip = ip  # where they connect from, for the per-address session limit
+        self.entrance = entrance  # tunnel | funnel | other (tunnel.entrance): Funnel's budget counts only its own
         self.force_mic_off = False  # the host muted them: only the host lifts it
         self.force_cam_off = False
         self.name = "?"
@@ -207,8 +209,9 @@ class Room:
     def is_cohost(self, viewer: str) -> bool:
         return bool(viewer) and viewer in self.cohosts
 
-    def add(self, ws: Optional[WebSocket], viewer: str = "", host: bool = False, ip: str = "") -> Client:
-        client = Client(ws, viewer, host, ip)
+    def add(self, ws: Optional[WebSocket], viewer: str = "", host: bool = False, ip: str = "",
+            entrance: str = "other") -> Client:
+        client = Client(ws, viewer, host, ip, entrance)
         self.clients[client.id] = client
         return client
 

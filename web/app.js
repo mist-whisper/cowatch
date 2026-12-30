@@ -54,12 +54,13 @@
     shareCard: $('#shareCard'), settingsBtn: $('#settingsBtn'), tsLight: $('#tsLight'), tsText: $('#tsText'),
     tsLink: $('#tsLink'), tsOpen: $('#tsOpen'), shareRetry: $('#shareRetry'), tsHint: $('#tsHint'),
     friendRow: $('#friendRow'), friendLink: $('#friendLink'), copyLink: $('#copyLink'), shareHint: $('#shareHint'),
+    tunnelStatus: $('#tunnelStatus'), backupRow: $('#backupRow'), backupLink: $('#backupLink'), copyBackup: $('#copyBackup'), backupHint: $('#backupHint'),
     qrCanvas: $('#qrCanvas'), settingsOverlay: $('#settingsOverlay'), settingsForm: $('#settingsForm'),
     settingsClose: $('#settingsClose'), settingsCancel: $('#settingsCancel'), settingsSave: $('#settingsSave'),
     settingsWarn: $('#settingsWarn'), qualityMbps: $('#qualityMbps'), r2Fields: $('#r2Fields'), r2AccountId: $('#r2AccountId'), r2Bucket: $('#r2Bucket'), r2AccessKeyId: $('#r2AccessKeyId'), r2SecretAccessKey: $('#r2SecretAccessKey'), r2Prefix: $('#r2Prefix'), r2MaxMbps: $('#r2MaxMbps'), r2TestBtn: $('#r2TestBtn'), r2TestOut: $('#r2TestOut'), dirList: $('#dirList'), dirInput: $('#dirInput'),
     dirPick: $('#dirPick'), dirAdd: $('#dirAdd'), osApiKey: $('#osApiKey'), osUsername: $('#osUsername'),
     osPassword: $('#osPassword'), port: $('#port'), torrentUploadLimit: $('#torrentUploadLimit'),
-    iceServers: $('#iceServers'), newKeyBtn: $('#newKeyBtn'), gateRemaining: $('#gateRemaining'), gateRenew: $('#gateRenew'), gateRevoke: $('#gateRevoke'),
+    iceServers: $('#iceServers'), tunnelEnabled: $('#tunnelEnabled'), tunnelFields: $('#tunnelFields'), tunnelHostname: $('#tunnelHostname'), tunnelToken: $('#tunnelToken'), tunnelProtocol: $('#tunnelProtocol'), tunnelState: $('#tunnelState'), newKeyBtn: $('#newKeyBtn'), gateRemaining: $('#gateRemaining'), gateRenew: $('#gateRenew'), gateRevoke: $('#gateRevoke'),
     storageInfo: $('#storageInfo'), storageClean: $('#storageClean'), dataDirPath: $('#dataDirPath'), cleanupPlayback: $('#cleanupPlayback'), cleanupSubs: $('#cleanupSubs'), cleanupReset: $('#cleanupReset'), cleanupRun: $('#cleanupRun'), audioField: $('#audioField'), audioSel: $('#audioSel'),
     stageWrap: $('#stageWrap'), miniBack: $('#miniBack'), miniClose: $('#miniClose'), pipBtn: $('#pipBtn'),
     awayMsg: $('#awayMsg'), pipReturn: $('#pipReturn'),
@@ -289,6 +290,7 @@
         S.clock.samples = [];
         S.clock.offset = msg.serverTime - performance.now();
         S.osEnabled = !!msg.osEnabled;
+        S.shareLink = msg.shareLink || S.shareLink || '';
         S.opening = !!msg.opening;
         followOpening();
         S.room = msg.state;
@@ -3527,7 +3529,20 @@
     const link = d.friendLink || '';
     el.friendRow.hidden = !link;
     if (el.friendLink.value !== link) el.friendLink.value = link;
-    el.shareHint.textContent = link ? t(`share_hint_${d.connection}`) : t('share_no_link');
+    const tunnelOn = !!(d.tunnelLink && link === d.tunnelLink);
+    el.shareHint.textContent = link ? t(tunnelOn ? 'share_hint_tunnel' : `share_hint_${d.connection}`) : t('share_no_link');
+    const backup = tunnelOn && d.funnelLink && d.funnelLink !== link ? d.funnelLink : '';
+    el.backupRow.hidden = !backup;
+    el.backupHint.hidden = !backup;
+    if (backup) {
+      if (el.backupLink.value !== backup) el.backupLink.value = backup;
+      el.backupHint.textContent = t('share_funnel_backup');
+    }
+    const tun = d.tunnel || {};
+    el.tunnelStatus.hidden = !(tun.enabled && tun.hostname);
+    if (!el.tunnelStatus.hidden) {
+      el.tunnelStatus.textContent = `${t('share_tunnel_primary')} · ${t(`tunnel_state_${(tun.state || 'off').replace('-', '_')}`)}`;
+    }
     const g = d.gate;
     el.shareGate.textContent = g ? t('share_gate', { room: t(g.roomType === 'short' ? 'room_short_short' : 'room_long_short'), approval: t(g.approval ? 'approval_state_on' : 'approval_state_off'), max: g.maxMembers }) : '';
     renderQr(link);
@@ -3555,6 +3570,11 @@
     }
   }
 
+  el.copyBackup.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(el.backupLink.value); }
+    catch { el.backupLink.select(); document.execCommand('copy'); }
+    toast(t('share_copied'));
+  });
   el.copyLink.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(el.friendLink.value);
@@ -3570,7 +3590,7 @@
     if (!el.audienceShare) return;
     el.audienceShare.hidden = S.isHost;
     if (S.isHost) return;
-    el.audienceLink.value = location.href;
+    el.audienceLink.value = S.shareLink || location.href;
     el.audienceNow.textContent = S.media
       ? t('share_now_playing', { title: S.media.title, at: fmtTime(filmTime()), total: fmtTime(S.media.duration || 0) })
       : t('share_no_film');
@@ -3585,7 +3605,7 @@
     el.audienceQrWrap.hidden = !show;
     el.audienceQrToggle.setAttribute('aria-expanded', String(show));
     if (!show || typeof qrcode !== 'function') return;
-    const qr = qrcode(0, 'M'); qr.addData(location.href); qr.make();
+    const qr = qrcode(0, 'M'); qr.addData(S.shareLink || location.href); qr.make();
     const quiet = 2; const n = qr.getModuleCount();
     const scale = Math.ceil(264 / (n + quiet * 2)); const size = (n + quiet * 2) * scale;
     el.audienceQrCanvas.width = size; el.audienceQrCanvas.height = size;
@@ -3643,6 +3663,13 @@
     const pick = (key, current) => (locked.has(key) ? current : v[key]);
     setRadio('connection', pick('connection', cur.connection));
     setRadio('mediaDelivery', pick('mediaDelivery', cur.mediaDelivery));
+    el.tunnelEnabled.checked = pick('tunnel', cur.tunnel) === 'on';
+    el.tunnelHostname.value = pick('tunnelHostname', cur.tunnelHostname);
+    el.tunnelToken.value = '';
+    el.tunnelToken.placeholder = v.hasTunnelToken ? t('tunnel_token_saved') : '';
+    el.tunnelProtocol.value = pick('tunnelProtocol', cur.tunnelProtocol) || 'auto';
+    el.tunnelState.textContent = data.tunnel ? t(`tunnel_state_${(data.tunnel.state || 'off').replace('-', '_')}`) : '';
+    renderTunnel();
     el.r2AccountId.value = pick('r2AccountId', cur.r2AccountId);
     el.r2Bucket.value = pick('r2Bucket', cur.r2Bucket);
     el.r2AccessKeyId.value = pick('r2AccessKeyId', cur.r2AccessKeyId);
@@ -3795,6 +3822,9 @@
   function renderQuality () {
     el.qualityMbps.closest('.field').hidden = radio('quality') !== 'manual';
   }
+  function renderTunnel () {
+    el.tunnelFields.hidden = !el.tunnelEnabled.checked;
+  }
   function renderDelivery () {
     el.r2Fields.hidden = radio('mediaDelivery') !== 'r2';
   }
@@ -3841,7 +3871,11 @@
       libraryDirs: SH.dirs, mediaControl: radio('mediaControl'), port: Number(el.port.value) || 0,
       torrentUploadLimit: Math.max(0, Number(el.torrentUploadLimit.value) || 0), iceServers: el.iceServers.value,
       osApiKey: el.osApiKey.value.trim(), osUsername: el.osUsername.value.trim(), addons: el.addonsToggle.checked ? 'on' : 'off',
+      tunnel: el.tunnelEnabled.checked ? 'on' : 'off', tunnelHostname: el.tunnelHostname.value.trim(),
+      tunnelProtocol: el.tunnelProtocol.value || 'auto',
     };
+    if (el.tunnelToken.value) body.tunnelToken = el.tunnelToken.value.trim();
+    else if (!body.tunnelHostname && body.tunnel === 'off') body.tunnelToken = ''; // cleared: forget it
     if (el.osPassword.value) body.osPassword = el.osPassword.value;
     else if (!body.osUsername) body.osPassword = ''; // no account: forget its password too
     return { ...body, ...aiBody(), aiTranslate: radio('aiTranslate') };
@@ -3940,7 +3974,7 @@
   el.settingsCancel.addEventListener('click', closeSettings);
   el.settingsOverlay.addEventListener('mousedown', (e) => { if (e.target === el.settingsOverlay) closeSettings(); });
   el.settingsOverlay.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSettings(); });
-  el.settingsForm.addEventListener('change', (e) => { if (e.target.name === 'quality') renderQuality(); if (e.target.name === 'mediaDelivery') renderDelivery(); });
+  el.settingsForm.addEventListener('change', (e) => { if (e.target.name === 'quality') renderQuality(); if (e.target.name === 'mediaDelivery') renderDelivery(); if (e.target.id === 'tunnelEnabled') renderTunnel(); });
   el.dirAdd.addEventListener('click', () => { addDir(el.dirInput.value); el.dirInput.value = ''; });
   el.dirInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); addDir(el.dirInput.value); el.dirInput.value = ''; }

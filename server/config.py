@@ -114,6 +114,8 @@ CHOICES = {
     "aiProtocol": ("", "openai", "anthropic", *MT_PROTOCOLS),  # "": the provider's own
     "aiTranslate": ("trusted", "everyone"),
     "addons": ("off", "on"),  # plug-ins load only when the host turns them on (settings → advanced)
+    "tunnel": ("off", "on"),  # the host's own Cloudflare Tunnel as a second door (server/tunnel.py)
+    "tunnelProtocol": ("auto", "quic", "http2"),
 }
 DEFAULTS = {
     # funnel: link open to the internet · serve: friends with Tailscale · http: plain links.
@@ -147,6 +149,10 @@ DEFAULTS = {
     "aiTranslate": "trusted",  # who may start a translation: the host and co-hosts, or everyone
     "tailscaleExe": "",  # "": found by itself (PATH, Program Files); the setup wizard's "Browse…"
     "addons": "off",  # no add-ons by default: no catalog wall until the host opts in
+    "tunnel": "off",
+    "tunnelHostname": "",  # the public hostname on the host's own Cloudflare tunnel
+    "tunnelToken": "",  # empty: Co-Watch only writes the link, their cloudflared service runs it
+    "tunnelProtocol": "auto",
 }
 ENV_NAMES = {
     "connection": ("TAILSCALE_SERVE", "TAILSCALE_FUNNEL"),
@@ -176,6 +182,10 @@ ENV_NAMES = {
     "aiTranslate": ("AI_TRANSLATE",),
     "tailscaleExe": ("TAILSCALE_EXE",),
     "addons": ("ADDONS_ENABLED",),
+    "tunnel": ("TUNNEL_ENABLED",),
+    "tunnelHostname": ("TUNNEL_HOSTNAME",),
+    "tunnelToken": ("TUNNEL_TOKEN",),
+    "tunnelProtocol": ("TUNNEL_PROTOCOL",),
 }
 # Funnel's relay passed about 7-8 Mbps to a viewer in our measurement: on "auto", heavier
 # files are converted so they play without stalling.
@@ -258,6 +268,10 @@ def saved_env(saved: dict) -> dict[str, str]:
         "AI_TRANSLATE": saved["aiTranslate"],
         "TAILSCALE_EXE": saved["tailscaleExe"],
         "ADDONS_ENABLED": "1" if saved["addons"] == "on" else "0",
+        "TUNNEL_ENABLED": "1" if saved["tunnel"] == "on" else "0",
+        "TUNNEL_HOSTNAME": saved["tunnelHostname"],
+        "TUNNEL_TOKEN": saved["tunnelToken"],
+        "TUNNEL_PROTOCOL": saved["tunnelProtocol"],
     }
     if saved["quality"] == "original":
         env["MAX_COPY_KBPS"] = "0"
@@ -339,6 +353,11 @@ class Settings:
     ai_api_key: str
     ai_model: str
     ai_translate: str  # "trusted": the host and co-hosts may start one; "everyone"
+    # the host's own Cloudflare Tunnel (server/tunnel.py): a second door beside Funnel
+    tunnel_enabled: bool
+    tunnel_hostname: str  # normalized bare hostname, "" when unset or not a hostname
+    tunnel_token: str  # "": link only, the host's own cloudflared runs the connector
+    tunnel_protocol: str  # auto | quic | http2
     # is there a newer release (server/updates.py)
     update_check: bool  # UPDATE_CHECK=0 turns it off
     update_url: str
@@ -359,6 +378,10 @@ class Settings:
     @property
     def r2_enabled(self) -> bool:
         return self.media_delivery == "r2" and self.r2_configured
+
+    @property
+    def tunnel_configured(self) -> bool:
+        return self.tunnel_enabled and bool(self.tunnel_hostname)
 
     @property
     def ai_label(self) -> str:
@@ -439,6 +462,12 @@ def new_access_key(data_dir: Path) -> str:
 FUNNEL_STUN = "stun:stun.cloudflare.com:3478"
 
 
+def _tunnel_hostname(values: Mapping[str, str]) -> str:
+    from .tunnel import normalize_hostname
+
+    return normalize_hostname(_str(values, "TUNNEL_HOSTNAME"))
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     # COWATCH_DOTENV: another settings file, or empty for none (the tests use that, so this
@@ -510,6 +539,11 @@ def get_settings() -> Settings:
         ai_api_key=_str(v, "AI_API_KEY"),
         ai_model=_str(v, "AI_MODEL") or preset["model"],
         ai_translate="everyone" if _str(v, "AI_TRANSLATE").lower() == "everyone" else "trusted",
+        tunnel_enabled=_int(v, "TUNNEL_ENABLED", 0) != 0,
+        tunnel_hostname=_tunnel_hostname(v),
+        tunnel_token=_str(v, "TUNNEL_TOKEN"),
+        tunnel_protocol=_str(v, "TUNNEL_PROTOCOL", "auto").lower()
+        if _str(v, "TUNNEL_PROTOCOL", "auto").lower() in ("auto", "quic", "http2") else "auto",
         update_check=_int(v, "UPDATE_CHECK", 1) != 0,
         update_url=_str(v, "UPDATE_URL") or "https://api.github.com/repos/mist-whisper/cowatch/releases/latest",
         update_delay_s=_int(v, "UPDATE_DELAY_S", 0),

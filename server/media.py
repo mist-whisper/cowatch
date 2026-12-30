@@ -1177,6 +1177,10 @@ class MediaSession:
             _remove_later(self.stream.out_dir, delay=5)
             self.stream = None
 
+    def r2_fallback(self) -> bool:
+        """R2 was asked for but its segments are coming from this computer again."""
+        return self.publisher is not None and self.publisher.fallback
+
     def playlist_for(self, stream_id: str) -> Optional[str]:
         publisher = self.publishers.get(stream_id)
         return publisher.playlist() if publisher is not None else None

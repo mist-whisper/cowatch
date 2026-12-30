@@ -283,10 +283,16 @@
           </div>
           <p class="hint" id="tsHint" hidden></p>
           <p class="hint update-note" id="updateNote" hidden></p>
+          <p class="hint" id="tunnelStatus" hidden></p>
           <div class="inline-form" id="friendRow">
             <input id="friendLink" readonly aria-label="link" spellcheck="false">
             <button type="button" id="copyLink" class="primary" data-i18n="share_copy"></button>
           </div>
+          <div class="inline-form" id="backupRow" hidden>
+            <input id="backupLink" readonly aria-label="backup link" spellcheck="false">
+            <button type="button" id="copyBackup" class="ghost" data-i18n="share_copy"></button>
+          </div>
+          <p class="hint" id="backupHint" hidden></p>
           <p class="share-gate" id="shareGate"></p>
           <p class="hint" id="shareHint"></p>
           <button type="button" id="qrToggle" class="ghost" data-i18n="share_qr" aria-expanded="false"></button>
@@ -535,6 +541,23 @@
           <span><b data-i18n="conn_serve"></b><small data-i18n="conn_serve_hint"></small></span></label>
         <label class="choice"><input type="radio" name="connection" value="http">
           <span><b data-i18n="conn_http"></b><small data-i18n="conn_http_hint"></small></span></label>
+      </fieldset>
+      <fieldset data-setgroup="room">
+        <legend data-i18n="set_tunnel"></legend>
+        <label class="choice" data-key="tunnel"><input type="checkbox" id="tunnelEnabled">
+          <span><b data-i18n="tunnel_enable"></b><small data-i18n="tunnel_enable_hint"></small></span></label>
+        <div id="tunnelFields">
+          <label class="field" data-key="tunnelHostname"><span data-i18n="tunnel_hostname"></span>
+            <input id="tunnelHostname" placeholder="watch.example.com" autocomplete="off" spellcheck="false"></label>
+          <label class="field" data-key="tunnelToken"><span data-i18n="tunnel_token"></span>
+            <input id="tunnelToken" type="password" autocomplete="new-password"></label>
+          <label class="field" data-key="tunnelProtocol"><span data-i18n="tunnel_protocol"></span>
+            <select id="tunnelProtocol">
+              <option value="auto">auto</option><option value="quic">quic</option><option value="http2">http2</option>
+            </select></label>
+          <p class="hint" data-i18n="tunnel_hint"></p>
+          <p class="hint" id="tunnelState"></p>
+        </div>
       </fieldset>
       <div class="speed-test" id="speedTestBox">
         <button type="button" id="speedTestBtn" data-i18n="speedtest_btn" hidden></button>
